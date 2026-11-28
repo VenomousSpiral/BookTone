@@ -607,21 +607,9 @@ async function refreshCacheStatus() {
 
 // ========== EXPORTS ─────────────────────────────────────────────────────
 
-// Called when settings modal closes — clean up any active download polling
-function onCloseSettings() {
-    // Clear all intervals
-    if (streamPollInterval) clearInterval(streamPollInterval);
-    streamPollInterval = null;
-    try { 
-        if (downloadPollInterval) clearInterval(downloadPollInterval); 
-        downloadPollInterval = null; 
-    } catch(e) {}
-}
-
 window.showFormatSelectionModal = showFormatSelectionModal;
 window.closeFormatModal = closeFormatModal;
 window.cleanupDownloadState = cleanupDownloadState;
-window.onCloseSettings = onCloseSettings;
 window.selectFormat = selectFormat;
 window.downloadByJobId = downloadByJobId;
 window.loadAudiobookProfiles = loadAudiobookProfiles;

@@ -66,6 +66,165 @@ test('Escape closes stream modals and restores focus to the opener', async () =>
     assert.equal(document.activeElement, opener);
 });
 
+test('stream modals permit touch scrolling', async () => {
+    const css = await readFile(new URL('../static/css/stream.css', import.meta.url), 'utf8');
+
+    assert.match(css, /\.modal\s*\{[^}]*touch-action:\s*pan-y;/s);
+    assert.match(css, /\.modal-content\s*\{[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/s);
+});
+
+test('failed batch text loads fall back to individual chunk requests', async () => {
+    const { context, document } = createContext();
+    context.console = { error() {}, log() {}, warn() {} };
+    const chunk = new FakeElement();
+    chunk.dataset.chunkIndex = '0';
+    chunk.dataset.loaded = 'false';
+    document.querySelector = () => chunk;
+    context.EBOOK_PATH = '/books/example.epub';
+    let requestCount = 0;
+    context.fetch = async url => {
+        requestCount++;
+        if (String(url).includes('text-batch')) return { ok: false };
+        return { ok: true, json: async () => ({ text: 'Recovered chunk text' }) };
+    };
+
+    await loadScript(context, 'frontend/static/js/stream-state.js');
+    await loadScript(context, 'frontend/static/js/stream-text.js');
+    vmCall(context, 'isBookmarked = () => false');
+    await vmCall(context, 'loadChunksBatch([0])');
+
+    assert.equal(requestCount, 2);
+    assert.equal(chunk.dataset.loaded, 'true');
+    assert.equal(chunk.children[0].textContent, 'Recovered chunk text');
+    assert.equal(vmCall(context, 'state.loadingChunks.has(0)'), false);
+});
+
+test('progress dragging previews the target chunk within the current chapter', async () => {
+    const { context, document } = createContext();
+    document.register('speedControl', new FakeElement('select')).value = '1';
+    document.register('currentPosition');
+    document.register('totalProgress');
+    document.register('timeEstimate');
+
+    await loadScript(context, 'frontend/static/js/stream-state.js');
+    await loadScript(context, 'frontend/static/js/stream.js');
+    await loadScript(context, 'frontend/static/js/stream-text.js');
+
+    vmCall(context, `state.book = {
+        total_chunks: 4,
+        total_chars: 40,
+        chunks: [{start_idx: 0}, {start_idx: 10}, {start_idx: 20}, {start_idx: 30}],
+        chapters: [{start_chunk: 1, end_chunk: 2, start_idx: 10, end_idx: 30, length: 20}]
+    };
+    state.currentChunk = 1;
+    state.progressMode = 'chapter';
+    globalThis.jumpedTo = null;
+    jumpToChunk = index => { jumpedTo = index; };
+    updateProgressVisual(100);
+    seekToPosition(100);`);
+
+    assert.equal(document.getElementById('totalProgress').textContent, '100% (Ch)');
+    assert.equal(document.getElementById('currentPosition').textContent, 'Chunk 2 / 2 in chapter');
+    assert.equal(context.jumpedTo, 2);
+});
+
+test('closing Settings leaves download completion polling active', async () => {
+    const { context, document } = createContext();
+    const settingsModal = document.register('settingsModal', new FakeElement());
+    const clearedIntervals = [];
+    context.clearInterval = id => clearedIntervals.push(id);
+
+    await loadScript(context, 'frontend/static/js/stream-state.js');
+    await loadScript(context, 'frontend/static/js/stream-cache.js');
+    await loadScript(context, 'frontend/static/js/stream.js');
+
+    vmCall(context, 'streamPollInterval = 42; closeSettingsModal()');
+
+    assert.equal(settingsModal.style.display, 'none');
+    assert.equal(clearedIntervals.includes(42), false);
+});
+
+test('mobile media playback retries a failed segment from a fresh URL', async () => {
+    const { context, document } = createContext();
+    const audio = document.register('audioPlayer', new FakeElement('audio'));
+    document.register('playButton', new FakeElement('button'));
+    document.register('speedControl', new FakeElement('select')).value = '1';
+    audio.currentTime = 0;
+    audio.readyState = 1;
+    audio.load = () => audio.dispatchEvent({ type: 'pause' });
+    let playCount = 0;
+    audio.play = () => {
+        playCount++;
+        return playCount === 1
+            ? Promise.reject(new Error('Temporary media startup failure'))
+            : Promise.resolve();
+    };
+    const createdUrls = [];
+    context.URL = {
+        createObjectURL: () => `blob:test-${createdUrls.push(createdUrls.length + 1)}`,
+        revokeObjectURL() {}
+    };
+
+    await loadScript(context, 'frontend/static/js/stream-state.js');
+    await loadScript(context, 'frontend/static/js/stream-audio.js');
+    await loadScript(context, 'frontend/static/js/stream.js');
+    await vmCall(context, `state.book = {
+        total_chunks: 1,
+        chunks: [{_content_hash: 'chunk-hash', start_idx: 0, end_idx: 20}]
+    };
+    state.currentChunk = 0;
+    state.audioPlaybackId = 7;
+    state.isPlaying = true;
+    state.audioCache.set('chunk-hash', {});
+    playMediaChunk(0, 'chunk-hash', state.audioCache.get('chunk-hash'), 7);`);
+
+    assert.equal(playCount, 2);
+    assert.equal(audio.src, 'blob:test-2');
+    assert.equal(vmCall(context, 'state.currentAudioSegment.retryCount'), 1);
+    assert.equal(vmCall(context, 'state.isPlaying'), true);
+});
+
+test('media element errors retry the current chunk without legacy book fields', async () => {
+    const { context, document } = createContext();
+    context.console = { error() {}, log() {}, warn() {} };
+    const audio = document.register('audioPlayer', new FakeElement('audio'));
+    document.register('playButton', new FakeElement('button'));
+    document.register('speedControl', new FakeElement('select')).value = '1';
+    audio.currentTime = 3;
+    audio.load = () => {};
+    let playCount = 0;
+    audio.play = () => {
+        playCount++;
+        return Promise.resolve();
+    };
+    context.URL = {
+        createObjectURL: () => 'blob:recovered',
+        revokeObjectURL() {}
+    };
+
+    await loadScript(context, 'frontend/static/js/stream-state.js');
+    await loadScript(context, 'frontend/static/js/stream-audio.js');
+    await loadScript(context, 'frontend/static/js/stream.js');
+    vmCall(context, `state.book = {
+        total_chunks: 1,
+        chunks: [{_content_hash: 'chunk-hash', start_idx: 0, end_idx: 20}]
+    };
+    state.currentChunk = 0;
+    state.audioPlaybackId = 9;
+    state.isPlaying = true;
+    state.audioCache.set('chunk-hash', {});
+    state.currentAudioSegment = {
+        chunkIndex: 0, mode: 'media-element', playbackId: 9, retryCount: 0
+    };
+    setupAudioPlayer();`);
+
+    await audio.listeners.get('error')[0]({ type: 'error', message: 'Temporary decoder error' });
+
+    assert.equal(playCount, 1);
+    assert.equal(vmCall(context, 'state.currentAudioSegment.retryCount'), 1);
+    assert.equal(vmCall(context, 'state.isPlaying'), true);
+});
+
 test('chunk controls expose keyboard activation and bookmark state', async () => {
     const { context, document } = createContext();
     document.register('loadingOverlay');

@@ -324,7 +324,7 @@
         }
         
         .modal {
-            touch-action: none;
+            touch-action: pan-y;
             height: 100dvh;
             min-height: -webkit-fill-available;
             padding: 10px 0;
@@ -337,6 +337,7 @@
             max-height: calc(100dvh - max(20px, env(safe-area-inset-top) + env(safe-area-inset-bottom) + 20px));
             overflow-y: auto;
             -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
         }
 
         /* Mobile-specific improvements */

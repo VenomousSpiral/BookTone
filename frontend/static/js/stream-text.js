@@ -186,9 +186,8 @@ async function loadChunksBatch(chunkIndices) {
         }
     } catch (error) {
         logError('Batch chunk load error', error);
-        for (const idx of toLoad) {
-            loadSingleChunk(idx).catch(() => {});
-        }
+        toLoad.forEach(idx => state.loadingChunks.delete(idx));
+        await Promise.all(toLoad.map(idx => loadSingleChunk(idx)));
     } finally {
         toLoad.forEach(idx => state.loadingChunks.delete(idx));
     }
@@ -443,6 +442,7 @@ async function jumpToChunk(chunkIndex) {
     const wasPlaying = state.isPlaying;
 
     state.audioPlaybackId++;
+    state.isTransitioning = false;
     const thisPlaybackId = state.audioPlaybackId;
 
     state.isPlaying = false;
@@ -545,20 +545,7 @@ function performScroll(element) {
 function seekToPosition(percent) {
     if (!state.book) return;
 
-    let targetChunk;
-    if (state.progressMode === 'chapter') {
-        const chapter = getCurrentChapter();
-        if (!chapter) {
-            targetChunk = Math.floor((percent / 100) * state.book.total_chunks);
-        } else {
-            const chapterChunks = chapter.end_chunk - chapter.start_chunk + 1;
-            targetChunk = chapter.start_chunk + Math.floor((percent / 100) * chapterChunks);
-        }
-    } else {
-        targetChunk = Math.floor((percent / 100) * state.book.total_chunks);
-    }
-
-    targetChunk = Math.max(0, Math.min(targetChunk, state.book.total_chunks - 1));
+    const targetChunk = chunkIndexForProgress(percent);
 
     _log('[STREAM] Seeking to chunk:', targetChunk);
 

@@ -44,7 +44,8 @@ function showModal(id) {
     appState.modalTrigger = document.activeElement;
     modal.classList.add('active');
     modal.setAttribute('aria-hidden', 'false');
-    modal.querySelector('input, select, textarea, button')?.focus();
+    // Exclude <select> to prevent iOS Safari auto-expanding dropdowns on open
+    modal.querySelector('input, textarea, button')?.focus();
 }
 
 /** Hide a modal and optionally reset a form */

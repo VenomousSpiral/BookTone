@@ -2,6 +2,7 @@
 // Depends on: stream-state.js (state, DOM, API_BASE, log, etc.)
 
 let audioContext = null;
+let mediaRecoveryPromise = null;
 
 function isIOSMediaMode() {
     const userAgent = navigator.userAgent || '';
@@ -119,105 +120,87 @@ function getWebAudioOffset(segment) {
     return Math.min(segment.duration, (context.currentTime - segment.startedAt) * speed + (segment.offset || 0));
 }
 
+function reportMediaPlaybackFailure(error, playbackId) {
+    logError('Audio playback recovery failed', error);
+    if (state.audioPlaybackId !== playbackId || !state.isPlaying) return;
+    state.isPlaying = false;
+    state.isGeneratingAudio = false;
+    updatePlayButton();
+    showToast('This audio segment could not be played. Tap play to retry.');
+}
+
+function recoverMediaPlayback(segment, error) {
+    if (!segment || segment.mode !== 'media-element' || !state.isPlaying ||
+        state.isGeneratingAudio || state.isUserStopping ||
+        segment.playbackId !== state.audioPlaybackId ||
+        segment.chunkIndex !== state.currentChunk) {
+        return Promise.resolve(false);
+    }
+    if (mediaRecoveryPromise?.playbackId === segment.playbackId) {
+        return mediaRecoveryPromise.promise;
+    }
+
+    const playbackId = segment.playbackId;
+    const retryCount = segment.retryCount || 0;
+    const cacheKey = getAudioCacheKey(segment.chunkIndex);
+    const audioBlob = state.audioCache.get(cacheKey);
+    if (!audioBlob || retryCount >= 1) {
+        reportMediaPlaybackFailure(error || new Error('Audio source failed'), playbackId);
+        return Promise.resolve(false);
+    }
+
+    const currentTime = DOM.audio?.currentTime;
+    const offset = Number.isFinite(currentTime) && currentTime > 0
+        ? currentTime
+        : segment.offset || 0;
+
+    state.isTransitioning = true;
+    let recoveryPromise;
+    recoveryPromise = (async () => {
+        try {
+            const started = await playMediaChunk(
+                segment.chunkIndex,
+                cacheKey,
+                audioBlob,
+                playbackId,
+                offset,
+                retryCount + 1
+            );
+            return started && state.isPlaying &&
+                state.audioPlaybackId === playbackId &&
+                state.currentAudioSegment?.retryCount > retryCount;
+        } catch (retryError) {
+            reportMediaPlaybackFailure(retryError, playbackId);
+            return false;
+        } finally {
+            if (state.audioPlaybackId === playbackId) state.isTransitioning = false;
+            if (mediaRecoveryPromise?.promise === recoveryPromise) mediaRecoveryPromise = null;
+        }
+    })();
+    mediaRecoveryPromise = { playbackId, promise: recoveryPromise };
+
+    return recoveryPromise;
+}
+
 // ========== AUDIO PLAYER SETUP ==========
 function setupAudioPlayer() {
     const audio = DOM.audio;
 
     audio.addEventListener('timeupdate', handleChunkTransition);
 
-    audio.addEventListener('error', async (e) => {
-        if (state.isUserStopping || state.isGeneratingAudio) {
-            _log('[STREAM] Ignoring audio error during stop or generation');
-            return;
-        }
+    audio.addEventListener('error', (event) => {
+        if (state.isUserStopping || state.isGeneratingAudio || !state.isPlaying) return;
+        const segment = state.currentAudioSegment;
+        if (segment?.mode !== 'media-element') return;
 
-        logError('Audio element error', e);
-
-        const errorCode = audio.error?.code;
-        const errorMsg = audio.error?.message || 'Unknown error';
-        log(`Audio error details - code: ${errorCode}, message: ${errorMsg}`);
-
-        // Guard against concurrent transitions — if we're mid-transition, let that handler recover.
-        if (state.isTransitioning) {
-            _log('[STREAM] Audio error during transition, skipping recovery');
-            return;
-        }
-
-        const thisPlaybackId = state.audioPlaybackId;
-
-        // Attempt to skip forward through consecutive broken chunks using CAS guard.
-        let skippedChunks = 0;
-        const maxSkipRetries = Math.min(5, (state.book?.total_chunks || 1) - state.currentChunk);
-
-        while (skippedChunks < maxSkipRetries && state.isPlaying && state.audioPlaybackId === thisPlaybackId) {
-            if (!state.book?.lrc_data) break;
-
-            const totalChunks = state.book.audio_chunks?.length || state.book.total_chunks || 0;
-            const nextChunk = state.currentChunk + 1;
-
-            if (nextChunk >= totalChunks) break; // No more chunks to skip to.
-
-            skippedChunks++;
-            log(`Skipping broken chunk ${state.currentChunk}, trying chunk ${nextChunk} (${skippedChunks}/${maxSkipRetries})`);
-            showToast(skippedChunks === 1 ? 'Skipping unplayable audio segment...' : `Skipped ${skippedChunks} segments...`);
-
-            state.isTransitioning = true;
-
-            // Clean up old source and set next chunk.
-            try { audio.pause(); } catch (e2) {}
-            if (state.currentAudioBlobUrl && !isPooledMediaUrl(state.currentAudioBlobUrl)) {
-                URL.revokeObjectURL(state.currentAudioBlobUrl);
-                state.currentAudioBlobUrl = null;
-            }
-            state.currentAudioSegment = null;
-
-            // Check CAS before advancing — another operation may have moved past us.
-            if (state.audioPlaybackId !== thisPlaybackId || !state.isPlaying) {
-                _log('[STREAM] Playback ID changed during skip, aborting');
-                state.isTransitioning = false;
-                return;
-            }
-
-            state.currentChunk = nextChunk;
-
-            try {
-                await playCurrentChunk();
-                if (state.audioPlaybackId === thisPlaybackId && state.isPlaying) {
-                    log(`[STREAM] Successfully recovered from audio error after skipping ${skippedChunks} chunk(s)`);
-                    showToast('Playback resumed');
-                }
-            } catch (err) {
-                const errName = err?.name || '';
-                if (state.audioPlaybackId !== thisPlaybackId || !state.isPlaying) {
-                    _log('[STREAM] Playback stopped during skip recovery, ignoring');
-                } else if (skippedChunks < maxSkipRetries && (errName === 'AbortError' || errMsg.includes?.('abort') || err.message?.includes?.('aborted'))) {
-                    // Abort error — chunk might become available; try next one.
-                    _log(`[STREAM] Chunk ${nextChunk} aborted, trying next`);
-                } else if (skippedChunks < maxSkipRetries) {
-                    // Brief pause before retrying the next chunk to avoid hammering.
-                    await new Promise(r => setTimeout(r, 200));
-                    continue; // Try next chunk in the loop.
-                }
-            } finally {
-                state.isTransitioning = false;
-            }
-
-            break; // Success or final attempt — exit skip loop.
-        }
-
-        if (state.isPlaying && !DOM.audio.src) {
-            // All skip attempts exhausted and still playing with no audio source.
-            _log('[STREAM] Exhausted all skip retries, stopping playback');
-            state.hasShownErrorAlert = true;
-            stopPlaying();
-            showToast('Audio segment failed — playback stopped. You can restart to retry.');
-        }
+        logError('Audio element error', audio.error || event);
+        return recoverMediaPlayback(segment, audio.error || event);
     });
 
     audio.addEventListener('pause', () => {
         // Browser fired pause during playback — stop unless we're actively generating.
         if (state.currentAudioSegment?.mode === 'web-audio') return;
-        if (state.isPlaying && !state.isGeneratingAudio) {
+        if (state.isPlaying && !state.isGeneratingAudio && !state.isTransitioning) {
             state.isPlaying = false;
             updatePlayButton();
         }
@@ -389,6 +372,7 @@ async function stopPlaying() {
     state.isPlaying = false;
     state.isGeneratingAudio = false;
     state.audioPlaybackId++;      // Invalidate all in-flight operations.
+    state.isTransitioning = false;
     await saveProgress();
     updatePlayButton();
 
@@ -464,7 +448,7 @@ async function playWebAudioChunk(chunkIndex, cacheKey, decoded, playbackId, offs
     return true;
 }
 
-async function playMediaChunk(chunkIndex, cacheKey, audioBlob, playbackId, offset = 0) {
+async function playMediaChunk(chunkIndex, cacheKey, audioBlob, playbackId, offset = 0, retryCount = 0) {
     const audio = DOM.audio;
     if (!state.isPlaying || state.audioPlaybackId !== playbackId) return false;
 
@@ -473,18 +457,20 @@ async function playMediaChunk(chunkIndex, cacheKey, audioBlob, playbackId, offse
         URL.revokeObjectURL(state.currentAudioBlobUrl);
     }
 
-    const pooled = state.mediaPrefetchCache.get(cacheKey);
+    const pooled = retryCount === 0 ? state.mediaPrefetchCache.get(cacheKey) : null;
     const audioUrl = pooled?.url || URL.createObjectURL(audioBlob);
     state.currentAudioBlobUrl = audioUrl;
     state.currentAudioSegment = {
         chunkIndex,
         mode: 'media-element',
         url: audioUrl,
-        playbackId
+        playbackId,
+        retryCount
     };
     state.audioOutputMode = 'media-element';
 
     audio.src = audioUrl;
+    if (retryCount > 0) audio.load();
     audio.playbackRate = parseFloat(DOM.speedControl.value);
     if (offset > 0) {
         const setOffset = () => {
@@ -500,7 +486,16 @@ async function playMediaChunk(chunkIndex, cacheKey, audioBlob, playbackId, offse
         const errName = err?.name || '';
         const errMsg = err?.message || String(err);
         if (!(errMsg.includes('AbortError') || errMsg.includes('NotAllowed') ||
-              errMsg.includes('abort') || errName === 'AbortError')) throw err;
+              errMsg.includes('abort') || errName === 'AbortError')) {
+            const segment = state.currentAudioSegment;
+            if (retryCount === 0 && segment?.chunkIndex === chunkIndex &&
+                segment.playbackId === playbackId) {
+                if (await recoverMediaPlayback(segment, err)) return true;
+            }
+            const playbackError = new Error(`Audio playback failed: ${errMsg}`);
+            playbackError.name = 'AudioPlaybackError';
+            throw playbackError;
+        }
     }
     return true;
 }
@@ -613,6 +608,13 @@ async function playNextSegment(shouldPlay = false) {
 
         const isAbortError = error?.message?.includes('aborted') || error?.name === 'AbortError';
         if (isAbortError) return; // Expected during navigation/stop.
+
+        if (error?.name === 'AudioPlaybackError') {
+            state.isPlaying = false;
+            updatePlayButton();
+            showToast('This audio segment could not be played. Tap play to retry.');
+            return;
+        }
 
         if (!state.hasShownErrorAlert && state.isPlaying) {
             state.hasShownErrorAlert = true;

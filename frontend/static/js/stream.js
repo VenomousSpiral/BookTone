@@ -84,6 +84,7 @@ window.addEventListener('beforeunload', () => {
     if (state.audiobookPollInterval) clearInterval(state.audiobookPollInterval);  // stream-cache.js
     // Also clean up download-related intervals from stream-cache.js and file-manager.js patterns
     try { if (downloadPollInterval) clearInterval(downloadPollInterval); } catch(e) {}
+    try { if (streamPollInterval) clearInterval(streamPollInterval); } catch(e) {}
     
     // Clean up any leftover modals
     for (const id of ['downloadProgressModal', 'formatSelectModal']) {
@@ -210,23 +211,47 @@ function getCurrentChapter() {
 function updateProgressVisual(percent) {
     if (!state.book) return;
     const speed = parseFloat(DOM.speedControl?.value || 1);
-    const progressPercent = (state.currentChunk / state.book.total_chunks) * 100;
+    const targetChunk = chunkIndexForProgress(percent);
+    const chapter = state.progressMode === 'chapter' ? getCurrentChapter() : null;
+    const normalizedPercent = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
 
-    DOM.totalProgress.textContent = `${Math.round(percent)}%`;
-    DOM.currentPosition.textContent = `Chunk ${state.currentChunk + 1} / ${state.book.total_chunks}`;
+    DOM.totalProgress.textContent = `${Math.round(normalizedPercent)}%${chapter ? ' (Ch)' : ''}`;
+    if (chapter) {
+        const chapterChunks = chapter.end_chunk - chapter.start_chunk + 1;
+        DOM.currentPosition.textContent =
+            `Chunk ${targetChunk - chapter.start_chunk + 1} / ${chapterChunks} in chapter`;
+    } else {
+        DOM.currentPosition.textContent = `Chunk ${targetChunk + 1} / ${state.book.total_chunks}`;
+    }
 
-    const currentChar = state.currentChunk < state.book.chunks.length
-        ? state.book.chunks[state.currentChunk].start_idx
-        : state.book.total_chars;
-    const remainingChars = state.book.total_chars - currentChar;
-
-    const elapsed = currentChar / CHARS.PER_SECOND / speed;
-    const remaining = remainingChars / CHARS.PER_SECOND / speed;
-    const total = state.book.total_chars / CHARS.PER_SECOND / speed;
+    const currentChar = state.book.chunks[targetChunk]?.start_idx ?? state.book.total_chars;
+    const startChar = chapter?.start_idx ?? 0;
+    const endChar = chapter?.end_idx ?? state.book.total_chars;
+    const totalChars = chapter?.length ?? state.book.total_chars;
+    const elapsed = Math.max(0, currentChar - startChar) / CHARS.PER_SECOND / speed;
+    const remaining = Math.max(0, endChar - currentChar) / CHARS.PER_SECOND / speed;
+    const total = totalChars / CHARS.PER_SECOND / speed;
 
     DOM.timeEstimate.textContent = state.timeMode === 'remaining'
         ? `~${formatTime(elapsed)} / -${formatTime(remaining)} left`
         : `~${formatTime(elapsed)} / ~${formatTime(total)}`;
+}
+
+function chunkIndexForProgress(percent) {
+    const totalChunks = state.book?.total_chunks || 0;
+    if (totalChunks === 0) return 0;
+
+    const normalizedPercent = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+    const chapter = state.progressMode === 'chapter' ? getCurrentChapter() : null;
+    if (chapter) {
+        const chapterChunks = chapter.end_chunk - chapter.start_chunk + 1;
+        return Math.min(
+            chapter.end_chunk,
+            chapter.start_chunk + Math.floor((normalizedPercent / 100) * chapterChunks)
+        );
+    }
+
+    return Math.min(totalChunks - 1, Math.floor((normalizedPercent / 100) * totalChunks));
 }
 
 function updatePlayButton() {
@@ -903,8 +928,6 @@ function closeChaptersModal() {
 }
 
 function closeSettingsModal() {
-    // Clean up download polling intervals before closing settings modal
-    try { onCloseSettings(); } catch(e) {}
     if (state.audiobookPollInterval) clearInterval(state.audiobookPollInterval);
     state.audiobookPollInterval = null;
     closeModal('settings');
