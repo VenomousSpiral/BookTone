@@ -1,8 +1,6 @@
 """SQLite database connection and schema management."""
 import logging
-from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Iterator
 
 import sqlite3
 from app.core.config import settings
@@ -103,20 +101,6 @@ def database_path() -> Path:
     ``settings.STORAGE_DIR`` isolated from the import-time default.
     """
     return settings.STORAGE_DIR / "app.db"
-
-
-@contextmanager
-def connection(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    """Open a configured SQLite connection and close it reliably."""
-    conn = _get_connection(db_path or database_path())
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
 
 
 def init_db():

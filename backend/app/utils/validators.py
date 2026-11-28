@@ -35,8 +35,3 @@ def validate_ebook_path(ebook_path: str) -> str:
         )
 
     return cleaned
-
-
-def get_sanitized_ebook_path(ebook_path: str) -> str:
-    """FastAPI dependency for sanitizing ebook_path query parameters."""
-    return validate_ebook_path(ebook_path)

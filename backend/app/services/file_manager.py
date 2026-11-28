@@ -287,9 +287,9 @@ class FileManager:
                 result["stream_cache"] = combo_count
                 
                 # Calculate bytes copied
-                for root, dirs, files in new_stream_dir.walk():
-                    for f in files:
-                        result["bytes_copied"] += (root / f).stat().st_size
+                for path in new_stream_dir.rglob("*"):
+                    if path.is_file():
+                        result["bytes_copied"] += path.stat().st_size
                 
                 logger.info(f"[MERGE] Copied stream cache: {old_stream_dir.name} -> {new_stream_dir.name}")
             except OSError as e:

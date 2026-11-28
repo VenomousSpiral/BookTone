@@ -500,40 +500,6 @@ async function playMediaChunk(chunkIndex, cacheKey, audioBlob, playbackId, offse
     return true;
 }
 
-async function playCurrentChunk() {
-    if (!state.isPlaying) return;
-
-    // CAS: Capture playback ID at entry — if someone else moved past us, bail.
-    const thisPlaybackId = state.audioPlaybackId;
-    const thisIsGenerating = state.isGeneratingAudio; // Should be false for playCurrentChunk caller.
-
-    const chunk = state.book.chunks[state.currentChunk];
-    if (!chunk) throw new Error(`No chunk found at index ${state.currentChunk}`);
-
-    // CAS: use content hash as stable key (falls back to index if no hash)
-    const cacheKey = getAudioCacheKey(state.currentChunk);
-
-    let audioBlob;
-    if (state.audioCache.has(cacheKey)) {
-        audioBlob = state.audioCache.get(cacheKey);
-    } else {
-        audioBlob = await generateAudio(chunk.start_idx, chunk.end_idx);
-        state.audioCache.set(cacheKey, audioBlob);
-    }
-    const decoded = state.audioBufferCache.get(cacheKey) ||
-        await decodeAudioBlob(cacheKey, audioBlob);
-
-    // CAS: verify we're still the active playback before committing.
-    if (state.audioPlaybackId !== thisPlaybackId || !state.isPlaying) {
-        _log('[STREAM] playCurrentChunk superseded by newer operation');
-        return;
-    }
-
-    if (decoded && canUseWebAudio() &&
-        await playWebAudioChunk(state.currentChunk, cacheKey, decoded, thisPlaybackId)) return;
-    await playMediaChunk(state.currentChunk, cacheKey, audioBlob, thisPlaybackId);
-}
-
 async function playNextSegment(shouldPlay = false) {
     if (shouldPlay) {
         state.isPlaying = true;

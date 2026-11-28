@@ -79,19 +79,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 window.addEventListener('beforeunload', () => {
-    // Clean up all intervals
     if (state.audioWatchdogInterval) clearInterval(state.audioWatchdogInterval);
-    if (state.audiobookPollInterval) clearInterval(state.audiobookPollInterval);  // stream-cache.js
-    // Also clean up download-related intervals from stream-cache.js and file-manager.js patterns
-    try { if (downloadPollInterval) clearInterval(downloadPollInterval); } catch(e) {}
-    try { if (streamPollInterval) clearInterval(streamPollInterval); } catch(e) {}
-    
-    // Clean up any leftover modals
-    for (const id of ['downloadProgressModal', 'formatSelectModal']) {
-        const el = document.getElementById(id);
-        if (el && el.parentNode) el.remove();
-    }
-    
+
     if (state.currentAudioBlobUrl && !isPooledMediaUrl(state.currentAudioBlobUrl)) {
         URL.revokeObjectURL(state.currentAudioBlobUrl);
     }
@@ -922,14 +911,10 @@ function onProgressBarRelease(value) {
 // ========== MODAL CLOSE HELPERS ==========
 
 function closeChaptersModal() { 
-    if (state.audiobookPollInterval) clearInterval(state.audiobookPollInterval);
-    state.audiobookPollInterval = null;
     closeModal('chapters');
 }
 
 function closeSettingsModal() {
-    if (state.audiobookPollInterval) clearInterval(state.audiobookPollInterval);
-    state.audiobookPollInterval = null;
     closeModal('settings');
 }
 
@@ -943,16 +928,7 @@ function goBack() {
     try {
         stopPlaying();
     } catch(e) { console.error('[goBack] stopPlaying error:', e); }
-    
-    // Clean up any leftover download modals that could block clicks
-    const leftoverModals = ['downloadProgressModal', 'formatSelectModal'];
-    for (const id of leftoverModals) {
-        const el = document.getElementById(id);
-        if (el && el.parentNode) el.remove();
-    }
-    // Also clean up any loading overlay that might be stuck
-    try { hideLoading(); } catch(e) {}
-    
+
     // Navigate back to the ebook's parent directory
     const parentDir = EBOOK_PATH.split('/').slice(0, -1).join('/');
     shutdownAndNavigate('/?path=' + encodeURIComponent(parentDir));

@@ -263,7 +263,7 @@ class TestBlockingIOFix:
         
         service = StreamAudiobookService()
         # Should be a coroutine function
-        assert asyncio.iscoroutinefunction(service._start_next_in_queue)
+        assert inspect.iscoroutinefunction(service._start_next_in_queue)
     
 
 class TestProgressIsolation:

@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse
 from pathlib import Path
 import inspect
 import logging
@@ -115,13 +115,6 @@ async def root(request: Request):
 async def stream_page(request: Request, ebook: str = Query(...)):
     """Serve the streaming player interface"""
     return _template_response(request, "stream.html", {"ebook_path": ebook})
-
-
-@app.get("/test-performance", response_class=HTMLResponse)
-async def test_performance_page(request: Request):
-    """Serve the performance test page"""
-    test_file = _project_root / "frontend" / "test-performance" / "index.html"
-    return FileResponse(test_file)
 
 
 @app.get("/health")

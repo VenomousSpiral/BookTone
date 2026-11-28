@@ -97,7 +97,6 @@ const formatTime = (seconds) => {
 };
 
 const pad = (n) => String(n).padStart(2, '0');
-const formatNumber = (n) => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 const showLoading = (msg = 'Loading...') => {
     DOM.loadingOverlay.querySelector('div div:last-child').textContent = msg;

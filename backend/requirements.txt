@@ -1,8 +1,8 @@
-fastapi==0.115.0
+fastapi==0.162.5
 uvicorn[standard]==0.30.0
 python-multipart==0.0.9
-pydantic==2.9.0
-pydantic-settings==2.5.0
+pydantic==2.14.4
+pydantic-settings==2.15.0
 openai==1.51.0
 ebooklib==0.18
 beautifulsoup4==4.12.3

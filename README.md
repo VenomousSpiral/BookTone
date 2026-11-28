@@ -10,7 +10,7 @@ A self-hosted audiobook server that converts e-books (**EPUB**, **PDF**) into st
 - **Multi-format support**: EPUB (via `ebooklib` + BeautifulSoup4) and PDF (via PyPDF2) parsing
 - **AI-powered TTS**: OpenAI-compatible API — works with any self-hosted or cloud TTS server
 - **Cache-first generation**: Audio chunks are cached by content hash on disk; re-generating already-cached segments is a no-op
-- **Streaming architecture**: Separates text streaming (SSE) from audio chunk delivery for real-time playback
+- **Streaming architecture**: Loads book text in batches and fetches audio chunks on demand for real-time playback
 - **Playback progress tracking**: Resume reading position, bookmark chapters across sessions
 
 ### TTS Integration
@@ -28,7 +28,7 @@ A self-hosted audiobook server that converts e-books (**EPUB**, **PDF**) into st
   - **M4B** (`m4b`) — MP4 container with embedded chapter metadata extracted from the ebook's TOC, using `ffprobe` to measure per-chunk durations and FFMETADATA1 for accurate chapter timestamps with interpolation support
 - **Streaming playback**: Chunk-by-chunk audio delivery for instant start
 - **Text synchronization**: Highlighted text segments synced with audio playback in real time
-- **Browser-side cache**: `stream-cache.js` caches streamed audio chunks locally
+- **Browser-side cache**: `stream-audio.js` keeps generated audio chunks in an in-memory cache; `stream-cache.js` displays server cache status and active download jobs
 
 ### Download & Export (Job-Based System)
 - **Background conversion jobs**: OPUS concat, MP3 re-encode, and M4B chapter embedding all run as background threads with real-time progress polling via `/download-progress/<job_id>`
@@ -73,7 +73,7 @@ All state now lives in a single SQLite database (`storage/app.db`) with WAL mode
 Web-Audio-Book-Reader/
 ├── backend/app/                         # FastAPI application package
 │   ├── main.py                          # App entry: routers, middleware, template mounts
-│   ├── api/routes/                      # API route modules (10 files)
+│   ├── api/routes/                      # API route modules (8 files)
 │   │   ├── audio_routes.py              # Audio streaming & generation settings
 │   │   ├── cache_routes.py              # Stream / parse cache management
 │   │   ├── download_routes.py           # Download conversion jobs + progress polling
@@ -81,7 +81,6 @@ Web-Audio-Book-Reader/
 │   │   ├── openai_routes.py             # TTS model / OpenAI-compatible endpoint config
 │   │   ├── preferences.py               # User preference profiles + theme listing
 │   │   ├── progress_routes.py           # Playback progress tracking & bookmarks
-│   │   ├── streaming.py                 # Streaming text/audio endpoints (compat shims)
 │   │   └── text_routes.py               # Text display, highlighting & synchronization
 │   ├── core/
 │   │   └── config.py                    # Settings via pydantic-settings (.env)
@@ -112,7 +111,7 @@ Web-Audio-Book-Reader/
 │   │   ├── stream-audio.js              # Audio player controls & playback
 │   │   ├── stream-text.js               # Text display, highlighting & synchronization
 │   │   ├── stream-state.js              # Shared streaming state store (reactive pattern)
-│   │   ├── stream-cache.js              # Browser-side cache for streamed audio chunks
+│   │   ├── stream-cache.js              # Active downloads and server cache status
 │   │   ├── theme-manager.js             # Theme switching from JSON definitions
 │   │   └── stream.js                    # Streaming orchestration helpers
 │   ├── static/themes/                   # 18 color themes as JSON files
@@ -161,7 +160,7 @@ Each audio file is named after the **MD5 prefix** of its text content, so identi
 ## 🚀 Quick Start
 
 ### Prerequisites
-- **Python 3.10+** with pip
+- **Python 3.10 through 3.14** with pip
 - A self-hosted or cloud TTS server compatible with the OpenAI API format
 - **ffmpeg + ffprobe** — required for OPUS concat, MP3 re-encode, and M4B chapter metadata embedding
 
@@ -470,10 +469,10 @@ Test files:
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| fastapi | 0.115.0 | Web framework |
+| fastapi | 0.162.5 | Web framework |
 | uvicorn[standard] | 0.30.0 | ASGI server |
-| pydantic | 2.9.0 | Data validation |
-| pydantic-settings | 2.5.0 | Environment / .env config |
+| pydantic | 2.14.4 | Data validation |
+| pydantic-settings | 2.15.0 | Environment / .env config |
 | openai | 1.51.0 | OpenAI-compatible TTS client |
 | ebooklib | 0.18 | EPUB parsing |
 | beautifulsoup4 | 4.12.3 | HTML/XML content extraction |
