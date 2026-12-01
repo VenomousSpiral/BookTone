@@ -46,9 +46,11 @@ test('Escape closes stream modals and restores focus to the opener', async () =>
     const { context, document } = createContext();
     const opener = document.register('settingsButton', new FakeElement('button'));
     const modal = document.register('settingsModal', new FakeElement('div'));
+    const themeSelector = new FakeElement('select');
     const firstControl = new FakeElement('button');
     firstControl.ownerDocument = document;
-    modal.querySelector = () => firstControl;
+    themeSelector.ownerDocument = document;
+    modal.querySelector = selector => selector.includes('select') ? themeSelector : firstControl;
     modal.classList.add('modal');
 
     await loadScript(context, 'frontend/static/js/stream-state.js');
@@ -58,6 +60,7 @@ test('Escape closes stream modals and restores focus to the opener', async () =>
     assert.equal(modal.style.display, 'flex');
     assert.equal(modal.getAttribute('aria-hidden'), 'false');
     assert.equal(document.activeElement, firstControl);
+    assert.equal(themeSelector.focused, false);
 
     document.dispatchEvent({ type: 'keydown', key: 'Escape' });
 

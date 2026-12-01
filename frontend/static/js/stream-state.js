@@ -140,7 +140,7 @@ const showModal = (type, populateFn) => {
     if (populateFn) populateFn();
     modal.style.display = 'flex';
     modal.setAttribute('aria-hidden', 'false');
-    modal.querySelector('button, input, select, textarea')?.focus();
+    modal.querySelector('button, input, textarea')?.focus();
 };
 
 const closeModal = (type) => {
