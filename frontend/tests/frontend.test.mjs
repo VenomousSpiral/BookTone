@@ -147,6 +147,37 @@ test('closing Settings leaves download completion polling active', async () => {
     assert.equal(clearedIntervals.includes(42), false);
 });
 
+test('stream model loading refreshes voices from the per-model endpoint', async () => {
+    const { context } = createContext();
+    const requests = [];
+    context.fetch = async url => {
+        requests.push(String(url));
+        if (url === '/api/openai/models') {
+            return {
+                ok: true,
+                json: async () => ({
+                    OmniVoice: {
+                        base_url: 'http://omnivoice.test/v1',
+                        voices: ['configured-voice']
+                    }
+                })
+            };
+        }
+        return { ok: true, json: async () => ['Narrator-UK', 'Jessica'] };
+    };
+
+    await loadScript(context, 'frontend/static/js/stream-state.js');
+    await loadScript(context, 'frontend/static/js/stream.js');
+    await vmCall(context, 'loadModels()');
+
+    assert.deepEqual(
+        Array.from(vmCall(context, 'state.models.OmniVoice.voices')),
+        ['Narrator-UK', 'Jessica']
+    );
+    assert.equal(vmCall(context, 'state.settings.preferred_voice'), 'Narrator-UK');
+    assert.deepEqual(requests, ['/api/openai/models', '/api/openai/models/OmniVoice/voices']);
+});
+
 test('mobile media playback retries a failed segment from a fresh URL', async () => {
     const { context, document } = createContext();
     const audio = document.register('audioPlayer', new FakeElement('audio'));

@@ -6,8 +6,11 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi.testclient import TestClient
+from httpx import AsyncClient, MockTransport, Response
 
 from app.main import app
+from app.api.routes import openai_routes
+from app.models.openai_config import OpenAIModel
 
 
 @pytest.fixture
@@ -44,6 +47,53 @@ class TestRouteRegistration:
     def test_openai_models_route(self, client):
         resp = client.get("/api/openai/models")
         assert resp.status_code == 200
+
+    def test_omnivoice_live_voices_use_v1_voices_endpoint(self, client, monkeypatch):
+        model = OpenAIModel(
+            name="OmniVoice",
+            api_model="tts-1",
+            voices=["configured-voice"],
+            base_url="http://omnivoice.test/v1",
+        )
+        monkeypatch.setattr(openai_routes, "load_models", lambda: {"OmniVoice": model})
+
+        def handler(request):
+            assert str(request.url) == "http://omnivoice.test/v1/voices"
+            return Response(200, json={"voices": ["Narrator-UK", "Jessica"]})
+
+        monkeypatch.setattr(
+            openai_routes.httpx,
+            "AsyncClient",
+            lambda **kwargs: AsyncClient(transport=MockTransport(handler), **kwargs),
+        )
+
+        resp = client.get("/api/openai/models/OmniVoice/voices")
+
+        assert resp.status_code == 200
+        assert resp.json() == ["Narrator-UK", "Jessica"]
+
+    def test_model_voices_fall_back_to_configured_voices(self, client, monkeypatch):
+        model = OpenAIModel(
+            name="OmniVoice",
+            api_model="tts-1",
+            voices=["configured-voice"],
+            base_url="http://omnivoice.test/v1",
+        )
+        monkeypatch.setattr(openai_routes, "load_models", lambda: {"OmniVoice": model})
+
+        def handler(request):
+            return Response(404)
+
+        monkeypatch.setattr(
+            openai_routes.httpx,
+            "AsyncClient",
+            lambda **kwargs: AsyncClient(transport=MockTransport(handler), **kwargs),
+        )
+
+        resp = client.get("/api/openai/models/OmniVoice/voices")
+
+        assert resp.status_code == 200
+        assert resp.json() == ["configured-voice"]
 
     def test_parse_route(self, client):
         resp = client.get("/api/stream/parse", params={"ebook_path": "test.epub"})

@@ -3,6 +3,7 @@ from typing import List, Dict
 from app.models.openai_config import OpenAIModel, AddModelRequest
 from app.core.config import settings
 import json
+import httpx
 import logging
 
 logger = logging.getLogger(__name__)
@@ -98,10 +99,39 @@ async def delete_model(model_name: str):
 
 @router.get("/models/{model_name}/voices", response_model=List[str])
 async def get_model_voices(model_name: str):
-    """Get available voices for a model"""
+    """Get available voices, using configured voices if live discovery is unavailable."""
     models = load_models()
-    
+
     if model_name not in models:
         raise HTTPException(status_code=404, detail="Model not found")
-    
-    return models[model_name].voices
+
+    model = models[model_name]
+    manual_voices = model.voices or []
+    base_url = (model.base_url or '').rstrip('/')
+    if not base_url:
+        return manual_voices
+
+    headers = {"Authorization": f"Bearer {model.api_key}"} if model.api_key else None
+    async with httpx.AsyncClient(timeout=10) as client:
+        for endpoint in ("/voices", "/audio/voices"):
+            try:
+                resp = await client.get(f"{base_url}{endpoint}", headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+            except (httpx.HTTPError, ValueError) as error:
+                logger.debug("Voice discovery failed for %s%s: %s", base_url, endpoint, error)
+                continue
+
+            entries = data.get("voices", data.get("data")) if isinstance(data, dict) else None
+            if not isinstance(entries, list):
+                continue
+            voices = [
+                entry if isinstance(entry, str) else entry.get("id")
+                for entry in entries
+                if isinstance(entry, str) or isinstance(entry, dict)
+            ]
+            voices = [voice for voice in voices if isinstance(voice, str) and voice]
+            if voices:
+                return voices
+
+    return manual_voices

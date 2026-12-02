@@ -288,10 +288,29 @@ async function loadModels() {
 
         state.models = await res.json();
 
+        // Refresh voice lists from compatible backends, retaining configured voices on failure.
+        await Promise.all(Object.entries(state.models).map(async ([modelName, modelData]) => {
+            if (!modelData?.base_url) return;
+
+            try {
+                const voiceRes = await fetch(
+                    `${API_BASE}/openai/models/${encodeURIComponent(modelName)}/voices`
+                );
+                if (voiceRes.ok) {
+                    const voices = await voiceRes.json();
+                    if (Array.isArray(voices) && voices.length > 0) {
+                        modelData.voices = voices;
+                    }
+                }
+            } catch (error) {
+                logError(`Voice refresh skipped for ${modelName}`, error);
+            }
+        }));
+
         if (!state.settings.preferred_model && Object.keys(state.models).length > 0) {
             const firstModel = Object.keys(state.models)[0];
             state.settings.preferred_model = firstModel;
-            state.settings.preferred_voice = state.models[firstModel].voices[0];
+            state.settings.preferred_voice = state.models[firstModel].voices?.[0] || null;
         }
     } catch (error) {
         logError('Models load error', error);
