@@ -59,10 +59,12 @@ app = FastAPI(
 
 # Middleware
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+# NOTE: this app has no authentication — it is intended for trusted networks.
+# Credentials are not used (no cookies/auth headers), so allow_credentials
+# stays off; combining it with a wildcard origin is invalid per the CORS spec.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )

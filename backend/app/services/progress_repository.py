@@ -40,8 +40,13 @@ class ProgressRepository:
         conn = self._get_conn()
         try:
             current_chunk: int = 0
+            # A book can have several profile rows (different model/voice).
+            # Reading position is shared across them, and update_progress()
+            # keeps all matching rows in sync; ORDER BY makes the choice of
+            # row deterministic instead of arbitrary.
             row = conn.execute(
-                "SELECT last_position FROM profiles WHERE ebook_path=?",
+                "SELECT last_position FROM profiles WHERE ebook_path=?"
+                " ORDER BY updated_at DESC LIMIT 1",
                 (ebook_path,),
             ).fetchone()
             if row and row["last_position"] is not None:
@@ -58,15 +63,21 @@ class ProgressRepository:
             for row in bm_rows:
                 ci = int(row["chunk_index"])
                 bm_dict[str(ci)] = str(row["text_preview"]) or ""
-        except Exception:
-            pass  # keep defaults: current_chunk=0, bookmarks={}
+        except Exception as e:
+            logger.warning("[PROGRESS] Failed to read progress for %s: %s", ebook_path, e)
+            # fall through with defaults: current_chunk=0, bookmarks={}
         finally:
             conn.close()
 
         return StreamProgress(ebook_path=ebook_path, current_chunk=current_chunk, bookmarks=bm_dict)
 
     def update_progress(self, ebook_path: str, chunk_index: int):
-        """Store the current playback position in profiles.last_position."""
+        """Store the current playback position in profiles.last_position.
+
+        Reading position is a property of the book, not of one model/voice,
+        so all profile rows for this ebook are kept in sync (and get_progress()
+        reads them back deterministically).
+        """
         conn = self._get_conn()
         try:
             existing = conn.execute(
@@ -81,20 +92,12 @@ class ProgressRepository:
                 )
             else:
                 now_str = datetime.now().isoformat()
-                try:
-                    conn.execute(
-                        "INSERT INTO profiles "
-                        "(ebook_path, model_name, voice, status, last_position, created_at, updated_at) "
-                        "VALUES (?, '', '', 'not_started', ?, ?, ?)",
-                        (ebook_path, chunk_index, now_str, now_str),
-                    )
-                except Exception:  # simplified schema without timestamp columns
-                    conn.execute(
-                        "INSERT INTO profiles "
-                        "(ebook_path, model_name, voice, status, last_position) "
-                        "VALUES (?, '', '', 'not_started', ?)",
-                        (ebook_path, chunk_index),
-                    )
+                conn.execute(
+                    "INSERT INTO profiles "
+                    "(ebook_path, model_name, voice, status, last_position, created_at, updated_at) "
+                    "VALUES (?, '', '', 'not_started', ?, ?, ?)",
+                    (ebook_path, chunk_index, now_str, now_str),
+                )
             conn.commit()
         except Exception as e:
             logger.error("[ERROR] Failed to update progress: %s", e)

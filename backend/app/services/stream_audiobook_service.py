@@ -115,15 +115,11 @@ class StreamAudiobookService:
         The disk IS the source of truth (cache-first approach).
         """
         try:
-            full_path = self.stream_service._resolve_ebook_path(ebook_path)
-            file_hash = self.stream_service._compute_ebook_hash(full_path)[:12]
-            ebook_stem = Path(ebook_path).stem
-            safe_stem = "".join(
-                c if c.isalnum() or c in "-_" else "_" for c in ebook_stem
-            )[:50]
-            base_cache_dir = (
-                settings.AUDIOBOOKS_DIR
-                / f"_stream_cache_{safe_stem}_{file_hash}"
+            # Use the canonical resolver so legacy same-stem cache dirs are
+            # found here too (previously this only checked the exact hash name,
+            # which could report "no cache" while downloads still used one).
+            base_cache_dir = self.stream_service.cache_service.get_base_cache_dir(
+                ebook_path
             )
 
             if not base_cache_dir.exists():

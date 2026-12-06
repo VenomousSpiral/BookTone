@@ -169,9 +169,11 @@ class ProfileManager:
             if not cur_row:
                 return  # no-op
 
-            cc = completed_chunks or cur_row["completed_chunks"]
-            tc = total_chunks or cur_row["total_chunks"]
-            progress_pct = round(cc / tc * 100, 1) if tc and tc > 0 else (cc * 1.0 if tc == 0 else 0.0)
+            # Explicit None checks so completed/total of 0 are honored
+            # (the old `or` form treated a legitimate 0 as "not provided").
+            cc = completed_chunks if completed_chunks is not None else cur_row["completed_chunks"]
+            tc = total_chunks if total_chunks is not None else cur_row["total_chunks"]
+            progress_pct = round(cc / tc * 100, 1) if tc and tc > 0 else 0.0
 
             conn.execute(
                 """UPDATE profiles SET status=?, updated_at=?, completed_chunks=?, total_chunks=?, progress_pct=? WHERE id=?""",
@@ -197,7 +199,12 @@ class ProfileManager:
             if not row:
                 return False
 
-            conn.execute("DELETE FROM bookmarks WHERE ebook_path=?", (ebook_path,))
+            # Only remove this profile's own bookmarks — 'progress'-context
+            # bookmarks belong to playback and must survive across models/voices.
+            conn.execute(
+                "DELETE FROM bookmarks WHERE ebook_path=? AND context='profile'",
+                (ebook_path,),
+            )
             conn.execute(
                 "DELETE FROM profiles WHERE id=?", (row["id"],)
             )

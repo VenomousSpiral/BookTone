@@ -40,8 +40,6 @@ class Settings(BaseSettings):
     )
 
     def __init__(self, **kwargs):
-        # Explicitly set DEBUG to False, ignoring any environment variable
-        kwargs['DEBUG'] = False
         super().__init__(**kwargs)
         # Create directories if they don't exist
         self.EBOOKS_DIR.mkdir(parents=True, exist_ok=True)

@@ -108,7 +108,8 @@ class JobManager:
         self, ebook_path: str, model_name: str, voice: str, format_type: str,
     ) -> Path:
         """Build output path matching resolve_combined_audio_path."""
-        safe_stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in Path(ebook_path).stem)[:50]
+        from app.utils.path_utils import safe_stem
+        stem = safe_stem(Path(ebook_path).stem)
 
         # Find the exact cache directory (avoids matching similar-named books)
         match_dir = self._find_audio_cache_dir(
@@ -125,7 +126,7 @@ class JobManager:
 
         return (
             self.cache_base_dir
-            / f"_stream_cache_{safe_stem}_{file_hash}"
+            / f"_stream_cache_{stem}_{file_hash}"
             / model_name / voice / f"combined.{format_type}"
         )
 

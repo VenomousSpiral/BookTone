@@ -5,6 +5,7 @@ from pathlib import Path
 from pydantic import BaseModel
 import logging
 from app.core.config import settings
+from app.services.ebook_parser import EbookParser
 from app.services.file_manager import FileManager
 from app.services import stream_service
 from app.services.preparse_service import start_preparse
@@ -32,11 +33,11 @@ async def list_files(
 ):
     """List ebooks in a directory with pagination"""
     try:
-        files = file_manager.list_files(path, limit=limit, offset=offset)
-        has_more = len(files) >= limit
-        if has_more:
-            files = files[:-1]  # Remove the extra item used to detect more
-        return {"files": files, "path": path, "has_more": has_more}
+        # Request one extra item as a lookahead so we can report has_more
+        # without ambiguity (the service caps results at the given limit).
+        items = file_manager.list_files(path, limit=limit + 1, offset=offset)
+        has_more = len(items) > limit
+        return {"files": items[:limit], "path": path, "has_more": has_more}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -296,8 +297,10 @@ async def delete_file(file_path: str):
             fp = Path(file_path)
             parser.clear_cache(fp, with_images=False)
             parser.clear_cache(fp, with_images=True)
-        except Exception:
-            pass  # File may not exist yet, or cache already cleared
+        except Exception as e:
+            logger.warning(
+                "[DELETE] Parse-cache cleanup skipped for %s: %s", file_path, e
+            )
 
         file_manager.delete_file(file_path)
         return {"message": "File deleted successfully", "path": file_path}

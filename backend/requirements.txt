@@ -8,3 +8,5 @@ ebooklib==0.18
 beautifulsoup4==4.12.3
 jinja2==3.1.4
 PyPDF2==3.0.1
+httpx==0.29.0  # used directly by stream_service / openai_routes (also an openai dep)
+pytest==9.2.0  # test suite: cd backend && python -m pytest tests/

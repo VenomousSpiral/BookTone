@@ -10,6 +10,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# Sentinel returned in place of real API keys; the UI echoes it back on edit,
+# and add_model() treats it as "keep the existing key".
+API_KEY_MASK = "***"
+
+def _mask_keys(models: Dict[str, OpenAIModel]) -> Dict[str, OpenAIModel]:
+    """Return copies with non-empty api_key values replaced by the mask."""
+    return {
+        name: (m.model_copy(update={"api_key": API_KEY_MASK}) if m.api_key else m)
+        for name, m in models.items()
+    }
+
 def load_models() -> Dict[str, OpenAIModel]:
     """Load models from config file"""
     if not settings.MODELS_CONFIG_FILE.exists():
@@ -52,8 +63,8 @@ def save_models(models: Dict[str, OpenAIModel]):
 
 @router.get("/models", response_model=Dict[str, OpenAIModel])
 async def get_models():
-    """Get all configured OpenAI models"""
-    return load_models()
+    """Get all configured OpenAI models (API keys are masked)"""
+    return _mask_keys(load_models())
 
 @router.post("/models")
 async def add_model(request: AddModelRequest):
@@ -61,12 +72,19 @@ async def add_model(request: AddModelRequest):
     try:
         models = load_models()
         
+        # If the client echoed back the mask (UI edit without retyping the key),
+        # preserve the stored key instead of overwriting it with the sentinel.
+        api_key = request.api_key
+        if api_key == API_KEY_MASK:
+            existing = models.get(request.model_name)
+            api_key = existing.api_key if existing else None
+
         new_model = OpenAIModel(
             name=request.model_name,
             api_model=request.api_model,
             voices=request.voices,
             base_url=request.base_url,
-            api_key=request.api_key
+            api_key=api_key
         )
         
         models[request.model_name] = new_model
@@ -74,7 +92,8 @@ async def add_model(request: AddModelRequest):
         
         return {
             "message": "Model added successfully",
-            "model": new_model
+            # Never echo the raw key back to clients.
+            "model": _mask_keys({new_model.name: new_model})[new_model.name]
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

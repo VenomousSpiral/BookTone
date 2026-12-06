@@ -799,10 +799,13 @@ def _run_download_job(
                  "-loglevel", "warning", str(out_local)],
                 stdout=_sp.PIPE, stderr=_sp.PIPE, text=True)
 
-            # For concat-copy: estimate progress by output file size vs expected total input size.
-            input_total_size = sum(
-                os.path.getsize(f) for f in str_audio[:min(10, len(str_audio))]
-            ) if str_audio else 1
+            # For concat-copy: estimate progress by output file size vs total input size.
+            # NOTE: the denominator must cover ALL inputs — using only a sample of
+            # files makes the percentage saturate almost immediately on large books.
+            try:
+                input_total_size = max(1, sum(os.path.getsize(f) for f in str_audio))
+            except OSError:
+                input_total_size = 1
 
             last_reported_pct = -1
             while True:
@@ -814,9 +817,9 @@ def _run_download_job(
                 try:
                     if out_local.exists():
                         cur_size = out_local.stat().st_size
-                        pct = min(94, int((cur_size / max(input_total_size, 1)) * 85))
-                        # Only update every ~2% to avoid excessive polling
-                        if pct != last_reported_pct and (pct % 3 == 0 or pct >= 90):
+                        pct = min(94, int((cur_size / input_total_size) * 85))
+                        # Only report when it moved by ~1% to avoid excessive polling
+                        if pct != last_reported_pct and (pct - last_reported_pct >= 1 or pct >= 90):
                             last_reported_pct = pct
                             try:
                                 jobs_manager.update_job(job_id, progress_pct=pct,
