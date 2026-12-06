@@ -719,10 +719,15 @@ def _run_download_job(
 
     work_dir = None
 
-    def update_job(pct: int, msg: str):
+    def update_job(pct: int, msg: str, status: str | None = None):
         """Safely update job state."""
         try:
-            jobs_manager.update_job(job_id, progress_pct=pct, message=msg)
+            if status is None:
+                jobs_manager.update_job(job_id, progress_pct=pct, message=msg)
+            else:
+                jobs_manager.update_job(
+                    job_id, status=status, progress_pct=pct, message=msg
+                )
         except KeyError:
             pass  # Job no longer exists
 
@@ -741,7 +746,7 @@ def _run_download_job(
 
     try:
         # ═══════ PHASE 1: Load audio files ═══════
-        update_job(5, "Loading audio files...")
+        update_job(5, "Loading audio files...", status="converting")
         
         base_cache = _find_audio_cache_dir(Path(ebook_path).stem, cache_base_dir)
         

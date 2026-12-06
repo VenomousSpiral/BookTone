@@ -331,6 +331,36 @@ test('sorts directories first and applies requested file ordering', async () => 
     assert.deepEqual(Array.from(files, file => file.name), ['z.txt', 'a-folder', 'a.txt']);
 });
 
+test('download progress shows elapsed time and a cautious time-left estimate', async () => {
+    const { context, document } = createContext();
+    for (const id of ['filesTab', 'modelsTab']) document.register(id, new FakeElement('button'));
+    await loadScript(context, 'frontend/static/js/file-manager.js');
+
+    const now = Date.parse('2026-01-01T00:15:00Z');
+    const startedAt = '2026-01-01T00:00:00Z';
+    context.now = now;
+    context.startedAt = startedAt;
+
+    assert.equal(
+        vmCall(context, `getDownloadTimingLabel({
+            created_at: startedAt, status: 'converting', progress_pct: 50, format_type: 'm4b'
+        }, now)`),
+        'Elapsed 15m 0s · ~15 min remaining'
+    );
+    assert.equal(
+        vmCall(context, `getDownloadTimingLabel({
+            created_at: startedAt, status: 'converting', progress_pct: 85, format_type: 'm4b'
+        }, now)`),
+        'Elapsed 15m 0s · Finalizing'
+    );
+    assert.equal(
+        vmCall(context, `getDownloadTimingLabel({
+            created_at: startedAt, status: 'converting', progress_pct: 10, format_type: 'm4b'
+        }, now)`),
+        'Elapsed 15m 0s'
+    );
+});
+
 test('frontend templates keep behavior out of inline event attributes', async () => {
     const [index, stream] = await Promise.all([
         readFile(new URL('../templates/index.html', import.meta.url), 'utf8'),

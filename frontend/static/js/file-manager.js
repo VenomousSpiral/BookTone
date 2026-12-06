@@ -694,6 +694,9 @@ function loadAndRenderDownloads(ebookPath) {
                         <div style="margin-top: 6px; font-size: 12px; color: var(--text-secondary);">
                             ${esc(job.model_name)} / ${esc(job.voice)} \u00B7 ${job.audio_files_count || '?'} audio files
                         </div>
+                        <div style="margin-top: 4px; font-size: 12px; color: var(--text-secondary);">
+                            ${esc(getDownloadTimingLabel(job))}
+                        </div>
                     </div>
                 `;
             });
@@ -710,6 +713,32 @@ function loadAndRenderDownloads(ebookPath) {
             contentEl.innerHTML = '<div style="text-align: center; padding: 20px; color: #f44;">Failed to load download status</div>';
             sectionEl.style.display = 'block';
         });
+}
+
+function getDownloadTimingLabel(job, now = Date.now()) {
+    const startedAt = Date.parse(job.created_at || '');
+    if (!Number.isFinite(startedAt) || startedAt > now) return '';
+
+    const elapsedSeconds = Math.floor((now - startedAt) / 1000);
+    const hours = Math.floor(elapsedSeconds / 3600);
+    const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+    const seconds = elapsedSeconds % 60;
+    const elapsed = hours > 0
+        ? `${hours}h ${minutes}m`
+        : minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
+    const elapsedLabel = `Elapsed ${elapsed}`;
+    const progress = Number(job.progress_pct);
+
+    if (job.status !== 'converting' || !Number.isFinite(progress)) return elapsedLabel;
+    if ((job.format_type === 'm4b' && progress >= 85) || progress >= 97) {
+        return `${elapsedLabel} \u00B7 Finalizing`;
+    }
+    if (progress < 25 || elapsedSeconds < 60) return elapsedLabel;
+
+    const remainingMinutes = Math.max(1, Math.ceil(
+        elapsedSeconds * (100 - progress) / progress / 60
+    ));
+    return `${elapsedLabel} \u00B7 ~${remainingMinutes} min remaining`;
 }
 
 /**

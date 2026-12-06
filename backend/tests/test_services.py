@@ -12,6 +12,33 @@ from app.services.cache_service import CacheService
 from app.services.profile_manager import ProfileManager
 from app.services.generation_queue import GenerationQueue
 from app.services.stream_service import StreamService
+from app.services.download_service import _run_download_job
+
+
+def test_download_job_enters_converting_state(monkeypatch, tmp_path):
+    class FakeJobManager:
+        def __init__(self):
+            self.updates = []
+
+        def update_job(self, job_id, **fields):
+            self.updates.append(fields)
+
+    monkeypatch.setattr(
+        "app.services.download_service._find_audio_cache_dir",
+        lambda *_: None,
+    )
+    jobs_manager = FakeJobManager()
+
+    _run_download_job(
+        "job-id", str(tmp_path / "book.epub"), "model", "voice", "m4b",
+        tmp_path, jobs_manager,
+    )
+
+    assert jobs_manager.updates[0] == {
+        "progress_pct": 5,
+        "message": "Loading audio files...",
+        "status": "converting",
+    }
 
 
 class TestSettingsService:
