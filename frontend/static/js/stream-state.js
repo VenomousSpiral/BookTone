@@ -23,6 +23,7 @@ const state = {
     audioBufferCache: new Map(),
     mediaPrefetchCache: new Map(),
     audioDecodeInFlight: new Map(),
+    audioWatchdogInterval: null,
     audioOutputMode: 'media-element',
     isGeneratingAudio: false,
     pendingJump: null,

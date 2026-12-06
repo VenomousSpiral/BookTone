@@ -120,6 +120,48 @@ function getWebAudioOffset(segment) {
     return Math.min(segment.duration, (context.currentTime - segment.startedAt) * speed + (segment.offset || 0));
 }
 
+/** Attempt to resume a media-element segment the OS suspended while backgrounded. */
+async function resumeMediaPlayback(segment) {
+    if (!segment || segment.mode !== 'media-element') return false;
+
+    // Web Audio context may be suspended by iOS after long backgrounds.
+    await (async () => { try { await resumeAudioContext(); } catch (e) {} })();
+
+    const audio = DOM.audio;
+    if (!audio || !state.isPlaying || state.isTransitioning) return false;
+
+    // Re-warm prefetch elements the OS may have evicted while hidden.
+    for (const key of Array.from(state.mediaPrefetchCache.keys())) {
+        try { state.mediaPrefetchCache.get(key).element.load(); } catch (e) {}
+    }
+
+    if (audio.paused && !audio.error) {
+        try {
+            await audio.play();
+            return true;
+        } catch (e) {
+            // Fall through — the watchdog below will retry or recover.
+        }
+    }
+    return false;
+}
+
+/** Retry a media segment that is still paused after returning to foreground. */
+async function retryStalledMediaPlayback(segment) {
+    if (!segment || segment.mode !== 'media-element' || !state.isPlaying) return;
+
+    const audio = DOM.audio;
+    if (!audio || state.isTransitioning || state.currentAudioSegment !== segment) return;
+
+    if (audio.error) {
+        await recoverMediaPlayback(segment, audio.error);
+        return;
+    }
+    if (!audio.paused) return;  // Already resumed.
+
+    try { await audio.play(); } catch (e) {}
+}
+
 function reportMediaPlaybackFailure(error, playbackId) {
     logError('Audio playback recovery failed', error);
     if (state.audioPlaybackId !== playbackId || !state.isPlaying) return;
@@ -233,9 +275,31 @@ function setupAudioPlayer() {
         }
     });
 
+    let resumeWatchdogId = null;
+
+    const stopResumeWatchdog = () => {
+        if (resumeWatchdogId) { clearTimeout(resumeWatchdogId); resumeWatchdogId = null; }
+    };
+
     document.addEventListener('visibilitychange', async () => {
+        // Foreground: reconcile playback state the OS may have suspended while hidden.
+        if (!document.hidden && state.isPlaying && !state.isGeneratingAudio) {
+            const segment = state.currentAudioSegment;
+            await resumeMediaPlayback(segment);
+
+            // If the element stayed paused after a moment, retry via recovery —
+            // iOS fires no error for suspended elements, so watchdog/pause alone can't recover.
+            stopResumeWatchdog();
+            resumeWatchdogId = setTimeout(async () => {
+                resumeWatchdogId = null;
+                const currentSegment = state.currentAudioSegment;
+                if (!state.isPlaying || !currentSegment) return;
+                await retryStalledMediaPlayback(currentSegment);
+            }, 1500);
+        }
+
         const segment = state.currentAudioSegment;
-        if (!document.hidden || segment?.mode !== 'web-audio' || !state.isPlaying) return;
+        if (document.hidden || segment?.mode !== 'web-audio' || !state.isPlaying) return;
 
         const offset = getWebAudioOffset(segment);
         const cacheKey = getAudioCacheKey(segment.chunkIndex);
