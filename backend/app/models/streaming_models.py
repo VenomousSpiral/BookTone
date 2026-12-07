@@ -60,4 +60,3 @@ class GenerateCacheRequest(BaseModel):
     ebook_path: str
     model: str
     voice: str
-    instructions: Optional[str] = None

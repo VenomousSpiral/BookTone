@@ -263,150 +263,15 @@ async function handleAddModelSubmit(e) {
 async function deleteModel(modelName) {
     if (!confirm(`Delete model "${modelName}"?`)) return;
     try {
-        await apiCall(`/openai/models/${modelName}`, { method: 'DELETE' });
+        // Encode so model names with spaces or '?' can't corrupt the URL.
+        await apiCall(`/openai/models/${encodeURIComponent(modelName)}`, { method: 'DELETE' });
         refreshModels();
     } catch (error) { /* error already shown in apiCall */ }
 }
 
-// ========== GENERATE MODAL ==========
-
-function showGenerateModal(filePath) {
-    document.getElementById('generateFilePath').value = filePath;
-    showModal('generateModal');
-
-    const modelSelect = document.getElementById('modelSelect');
-    modelSelect.innerHTML = '';
-    for (const [name, model] of Object.entries(appState.models)) {
-        modelSelect.appendChild(createOption(name, model.name));
-    }
-    if (modelSelect.options.length > 0) updateVoiceOptions();
-}
-
-function closeGenerateModal() {
-    hideModal('generateModal', 'generateForm');
-}
-
-function updateVoiceOptions() {
-    const modelSelect = document.getElementById('modelSelect');
-    const voiceSelect = document.getElementById('voiceSelect');
-    const selectedModel = modelSelect.value;
-    voiceSelect.innerHTML = '';
-    if (selectedModel && appState.models[selectedModel]) {
-        appState.models[selectedModel].voices.forEach(voice =>
-            voiceSelect.appendChild(createOption(voice, voice))
-        );
-    }
-}
-
-async function handleGenerateSubmit(e) {
-    e.preventDefault();
-    const ebookPath = document.getElementById('generateFilePath').value;
-    // Track as recently read before navigating away
-    try { await trackAsRecentlyRead(ebookPath); } catch(err) {}
-    window.location.href = `/stream?ebook_path=${encodeURIComponent(ebookPath)}`;
-}
-
-// ========== SETTINGS MENU ==========
-
-async function toggleSettingsMenu(event, menuId) {
-    event.stopPropagation();
-    const menu = document.getElementById('settings-' + menuId);
-    if (!menu) return;
-
-    document.querySelectorAll('.settings-menu').forEach(m => {
-        if (m.id !== 'settings-' + menuId) m.style.display = 'none';
-    });
-
-    const isOpening = menu.style.display === 'none' || !menu.style.display;
-    menu.style.display = isOpening ? 'block' : 'none';
-}
-
-function closeAllSettingsMenus() {
-    document.querySelectorAll('.settings-menu').forEach(menu => menu.style.display = 'none');
-}
-
-document.addEventListener('click', (e) => {
-    if (!e.target.closest('.settings-menu') && !e.target.classList.contains('settings-btn')) {
-        closeAllSettingsMenus();
-    }
-});
-
-// ========== SETTINGS PANEL (Files tab) ==========
-
-function openFilesSettings() {
-    showSettingsModal();
-    switchSettingsTab('display');
-    loadGenerationModels();
-    loadGenerationQueueStatus();
-}
-
-function switchSettingsTab(tab) {
-    const displayTab = document.getElementById('settingsTabDisplay');
-    const genTab = document.getElementById('settingsTabGeneration');
-    const displayContent = document.getElementById('settingsTabContentDisplay');
-    const genContent = document.getElementById('settingsTabContentGeneration');
-
-    if (tab === 'display') {
-        displayTab.style.borderBottomColor = 'var(--primary-color)';
-        genTab.style.borderBottomColor = 'transparent';
-        displayContent.style.display = 'block';
-        genContent.style.display = 'none';
-    } else {
-        genTab.style.borderBottomColor = 'var(--primary-color)';
-        displayTab.style.borderBottomColor = 'transparent';
-        genContent.style.display = 'block';
-        displayContent.style.display = 'none';
-    }
-}
-
-async function loadGenerationModels() {
-    const modelSelect = document.getElementById('genModelSelect');
-    if (!modelSelect) return;
-
-    modelSelect.innerHTML = '';
-    if (Object.keys(appState.models).length === 0) {
-        try {
-            appState.models = await apiCall('/openai/models');
-        } catch (e) {
-            modelSelect.innerHTML = '<option value="">No models configured</option>';
-            return;
-        }
-    }
-
-    for (const [name, model] of Object.entries(appState.models)) {
-        modelSelect.appendChild(createOption(name, model.name));
-    }
-    if (modelSelect.options.length > 0) updateGenVoiceOptions();
-}
-
-function updateGenVoiceOptions() {
-    const modelSelect = document.getElementById('genModelSelect');
-    const voiceSelect = document.getElementById('genVoiceSelect');
-    const selectedModel = modelSelect.value;
-    voiceSelect.innerHTML = '';
-    if (selectedModel && appState.models[selectedModel]) {
-        appState.models[selectedModel].voices.forEach(voice =>
-            voiceSelect.appendChild(createOption(voice, voice))
-        );
-    }
-}
-
-function loadGenerationQueueStatus() {
-    const content = document.getElementById('genStatusContent');
-    if (content) {
-        content.innerHTML = 'Use the file settings panel for generation status';
-    }
-}
-
 // ========== GLOBAL EXPORTS (only what HTML onclick needs) ==========
 
-window.toggleSettingsMenu = toggleSettingsMenu;
-window.closeAllSettingsMenus = closeAllSettingsMenus;
-window.showGenerateModal = showGenerateModal;
-window.closeGenerateModal = closeGenerateModal;
-window.openFilesSettings = openFilesSettings;
-window.switchSettingsTab = switchSettingsTab;
-window.updateGenVoiceOptions = updateGenVoiceOptions;
+
 
 // ========== INITIALIZATION ==========
 
@@ -418,7 +283,6 @@ document.addEventListener('DOMContentLoaded', () => {
             'new-text-file': showCreateTextFileModal,
             'add-model': showAddModelDialog,
             'refresh-models': refreshModels,
-            'close-generate': closeGenerateModal,
             'close-add-model': closeAddModelModal,
             'close-edit-model': closeEditModelModal,
             'close-create-text': closeCreateTextFileModal
@@ -449,8 +313,6 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshModels();
 
     document.getElementById('fileUpload').addEventListener('change', handleFileUpload);
-    document.getElementById('generateForm').addEventListener('submit', handleGenerateSubmit);
     document.getElementById('addModelForm').addEventListener('submit', handleAddModelSubmit);
-    document.getElementById('modelSelect').addEventListener('change', updateVoiceOptions);
     document.getElementById('editModelForm').addEventListener('submit', handleEditModelSubmit);
 });

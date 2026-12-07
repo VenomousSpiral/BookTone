@@ -1,43 +1,6 @@
         /* Stream-specific styles - rest comes from styles.css .player class */
         
-        .text-segment {
-            display: inline;
-            padding: 2px 4px;
-            margin: 0 2px;
-            border-radius: 3px;
-            cursor: pointer;
-            transition: background-color 0.2s;
-            -webkit-tap-highlight-color: transparent;
-        }
-        
         /* Hover effect only on devices with mouse/pointer */
-        @media (hover: hover) and (pointer: fine) {
-            .text-segment:hover {
-                background-color: var(--bg-tertiary);
-            }
-        }
-        
-        /* Active state for touch feedback on mobile */
-        .text-segment:active {
-            background-color: var(--bg-tertiary);
-        }
-        
-        .text-segment:focus-visible {
-            outline: 2px solid var(--primary-color);
-            outline-offset: 2px;
-        }
-        
-        .text-segment.playing {
-            background-color: var(--primary-color);
-            color: white;
-            padding: 2px 4px;
-            border-radius: 3px;
-            font-weight: bold;
-        }
-        
-        .text-segment.played {
-            opacity: 0.6;
-        }
         
         .chunk-container {
             margin-bottom: 8px;
@@ -346,21 +309,6 @@
                 padding: 5px;
             }
             
-            .stream-title {
-                font-size: 16px;
-            }
-            
-            .controls-panel {
-                padding: 8px;
-            }
-            
-            .play-button {
-                width: 45px !important;
-                height: 45px !important;
-                min-width: 45px !important;
-                font-size: 18px !important;
-            }
-            
             .progress-bar {
                 height: 10px;
             }
@@ -375,14 +323,6 @@
                 height: 24px;
             }
             
-            .progress-info {
-                font-size: 10px;
-            }
-            
-            .progress-info span {
-                font-size: 10px;
-            }
-            
             .btn {
                 padding: 6px 10px !important;
                 font-size: 12px !important;
@@ -391,15 +331,6 @@
             .btn-small {
                 padding: 6px 10px !important;
                 font-size: 12px !important;
-            }
-            
-            .speed-control {
-                font-size: 11px;
-            }
-            
-            .speed-control select {
-                font-size: 11px;
-                padding: 4px 6px;
             }
             
             .chunk-container.bookmarked::before {

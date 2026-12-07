@@ -21,10 +21,8 @@ const ThemeManager = {
             console.warn('[Theme] Failed to fetch theme list:', e);
         }
 
-        // Populate all theme selector dropdowns
-        for (const selectId of ['themeSelector', 'streamThemeSelector']) {
-            this._populateSelect(selectId);
-        }
+        // Populate the stream page's theme dropdown (the index page has no picker).
+        this._populateSelect('streamThemeSelector');
 
         // Load saved theme from server preferences
         const prefs = await this._loadServerPrefs();
@@ -68,11 +66,9 @@ const ThemeManager = {
             root.style.setProperty(prop, value);
         }
 
-        // Update all theme selector dropdowns
-        for (const selectId of ['themeSelector', 'streamThemeSelector']) {
-            const select = document.getElementById(selectId);
-            if (select) select.value = themeName;
-        }
+        // Sync the stream page's theme dropdown with the applied theme.
+        const select = document.getElementById('streamThemeSelector');
+        if (select) select.value = themeName;
 
         // Save to server preferences
         const prefs = await this._loadServerPrefs();

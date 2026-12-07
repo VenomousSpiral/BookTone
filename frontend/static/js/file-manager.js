@@ -142,7 +142,6 @@ function createFileItem(file) {
         fileActions.appendChild(genBtn);
     }
 
-    const menuId = `file-${file.path.replace(/[^a-zA-Z0-9]/g, '_')}`;
     const settingsBtn = createButton('btn-small settings-btn', '\u2699\uFE0F', (e) => {
         e.stopPropagation();
         openFileSettingsPanel(file);
@@ -394,8 +393,9 @@ async function showGenerateCacheModal(ebookPath) {
         return;
     }
 
-    // Create or reuse modal element
+    // Create or reuse modal element, remembering which ebook it is for.
     let modal = document.getElementById('generateCacheModal');
+    if (modal) modal.dataset.ebookPath = ebookPath;
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'generateCacheModal';
@@ -441,11 +441,8 @@ async function showGenerateCacheModal(ebookPath) {
                 ${voiceOptionsHtml}
             </select>
 
-            <label for="genCacheInstructions">Instructions (optional):</label>
-            <textarea id="genCacheInstructions" rows="3" placeholder="e.g., Speak in a cheerful tone." style="width: 100%; padding: 8px; margin-bottom: 15px; border: 1px solid var(--border); border-radius: 4px; font-family: inherit; font-size: inherit; resize: vertical;"></textarea>
-
             <div class="modal-buttons">
-                <button type="button" onclick="handleCacheGenerate('${escAttr(ebookPath)}')" class="btn btn-primary">\uD83C\uDFB5 Generate</button>
+                <button type="button" data-action="cache-generate" class="btn btn-primary">\uD83C\uDFB5 Generate</button>
                 <button type="button" onclick="closeGenerateCacheModal()" class="btn">Cancel</button>
             </div>
         </div>
@@ -485,12 +482,11 @@ function closeGenerateCacheModal() {
     }
 }
 
-async function handleCacheGenerate(ebookPath) {
-    const modelSelect = document.getElementById('genCacheModel');
-    const voiceSelect = document.getElementById('genCacheVoice');
-    const instructions = document.getElementById('genCacheInstructions').value;
-    const model = modelSelect.value;
-    const voice = voiceSelect.value;
+async function handleCacheGenerate() {
+    const modalEl = document.getElementById('generateCacheModal');
+    const ebookPath = modalEl?.dataset.ebookPath;
+    const model = document.getElementById('genCacheModel')?.value;
+    const voice = document.getElementById('genCacheVoice')?.value;
 
     if (!model || !voice) {
         showToast('Please select model and voice');
@@ -513,53 +509,6 @@ async function handleCacheGenerate(ebookPath) {
         showToast('Error starting generation: ' + e.message);
     }
 }
-
-// Start generation and navigate to stream page (same as book settings)
-async function startGenerationFromFilePath(filePath) {
-    // Track as recently read before navigating away
-    try { await trackAsRecentlyRead(filePath); } catch(err) {}
-
-    let preferredModel = null;
-    let preferredVoice = null;
-
-    try {
-        const res = await fetch(`${API_BASE}/stream/settings`);
-        if (!res.ok) throw new Error('Failed to load settings');
-        const settings = await res.json();
-        preferredModel = settings.preferred_model || null;
-        preferredVoice = settings.preferred_voice || null;
-    } catch (e) {
-        showToast('Error loading settings: ' + e.message);
-        return;
-    }
-
-    if (!preferredModel || !preferredVoice) {
-        showToast('Please select a model and voice in the streaming settings first');
-        return;
-    }
-
-    // Start generation using preferred_model/preferred_voice (same as book settings)
-    try {
-        const res = await fetch(`${API_BASE}/stream/generate-cache`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ebook_path: filePath, model: preferredModel, voice: preferredVoice })
-        });
-
-        if (!res.ok) throw new Error('Failed to start generation');
-
-        const data = await res.json();
-        showToast(`Generation started: ${data.model}/${data.voice}`);
-    } catch (e) {
-        showToast('Error starting generation: ' + e.message);
-        return;
-    }
-
-    // Navigate to stream page after successful start (fixed URL parameter)
-    window.location.href = `/stream?ebook=${encodeURIComponent(filePath)}`;
-}
-
-
 
 // ========== CACHE MANAGEMENT HANDLERS ==========
 
@@ -667,14 +616,14 @@ function loadAndRenderDownloads(ebookPath) {
             let html = '';
 
             relevantJobs.forEach(job => {
-                const pct = job.progress_pct || 0;
+                const pct = Math.min(100, Number.isFinite(Number(job.progress_pct)) ? Number(job.progress_pct) : 0);
                 const icon = job.status === 'pending' ? '\u23F8\uFE0F' : '\uD83D\uDD25';
                 
                 html += `
                     <div style="margin-bottom: 12px; padding: 14px; background: rgba(255,255,255,0.03); border-radius: 8px; border-left: 3px solid #ff950a;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                             <span style="font-weight: bold; font-size: 14px;">${icon} ${job.format_type.toUpperCase()}</span>
-                            <button onclick="cancelDownload('${escAttr(job.job_id)}')" class="btn btn-danger" 
+                            <button onclick="cancelDownload('${escAttr(job.job_id)}')" class="btn btn-danger"
                                     style="padding: 4px 10px; font-size: 12px;" title="Cancel download">\u2715 Cancel</button>
                         </div>
                         
@@ -703,10 +652,13 @@ function loadAndRenderDownloads(ebookPath) {
 
             contentEl.innerHTML = html;
 
-            // Start polling for progress updates (every 1.5 seconds)
-            if (activeDownloadsPollInterval) clearInterval(activeDownloadsPollInterval);
+            // Start polling for progress updates (every 1.5 seconds).
+            // Reuse the existing interval instead of replacing it on every
+            // render, otherwise overlapping polls pile up behind slow responses.
+            if (!activeDownloadsPollInterval) {
+                activeDownloadsPollInterval = setInterval(() => loadAndRenderDownloads(ebookPath), 1500);
+            }
             fileState.activeEbookPath = ebookPath;  // Track which ebook we're watching
-            activeDownloadsPollInterval = setInterval(() => loadAndRenderDownloads(ebookPath), 1500);
         })
         .catch(err => {
             console.error('[DOWNLOADS] Failed to load:', err);
@@ -988,7 +940,9 @@ function showToast(msg) {
     }
     toast.textContent = msg;
     toast.style.opacity = '1';
-    setTimeout(() => { toast.style.opacity = '0'; }, 2000);
+    // Replace any pending hide so rapid toasts don't stack timers.
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => { toast.style.opacity = '0'; }, 2000);
 }
 
 function createButton(className, text, onClick) {
@@ -1222,7 +1176,6 @@ async function handleFileUpload(event) {
 // ========== DOWNLOAD STATE (module-scoped) ==========
 
 let downloadPollInterval = null;    // Interval ID for polling download progress
-let _downloadProgressModalRef = null; // Reference to the progress overlay element
 let _fm_downloadParams = null;  // Shared state for format selection modal
 
 /** Show the same format selection modal from stream-cache.js */
@@ -1280,6 +1233,17 @@ function showDownloadFormatModal(ebookPath, model, voice) {
         </div>
     `;
     
+    // Close on backdrop click or Escape (matches the other modals).
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeFormatMenu();
+    });
+    const handleEscape = (event) => {
+        if (event.key !== 'Escape') return;
+        document.removeEventListener('keydown', handleEscape);
+        closeFormatMenu();
+    };
+    document.addEventListener('keydown', handleEscape);
+
     document.body.appendChild(overlay);
 }
 
@@ -1326,91 +1290,25 @@ async function startFormatConversion(formatType) {
     }
 }
 
-/** Show a progress overlay with real-time updates */  
-function showDownloadProgressOverlay(formatType) {
-    const existing = document.getElementById('_fm_downloadProgressModal');
-    if (existing) existing.remove();  // safety: remove any leftover
-    
-    const overlay = document.createElement('div');
-    overlay.id = '_fm_downloadProgressModal';
-    overlay.style.cssText = 'display:flex; z-index:10003; position:fixed; top:0;left:0;width:100%;height:100%; background:rgba(0,0,0,0.6); align-items:center; justify-content:center;';
-    
-    overlay.innerHTML = `
-        <div style="background:var(--bg-primary); border-radius:12px; padding:32px; min-width:280px; text-align:center; box-shadow:0 20px 60px rgba(0,0,0,0.5);">
-            <div id="_fm_progressBarOuter" style="width:100%;margin-bottom:16px;display:none;">
-                <div style="background:var(--bg-tertiary);border-radius:4px;height:8px;overflow:hidden;margin-bottom:8px;">
-                    <div id="_fm_progressBarInner" style="height:100%;width:0%;background:#ff950a;transition:width 0.3s;"></div>
-                </div>
-                <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);">
-                    <span id="_fm_progressPct">0%</span>  
-                    <span id="_fm_formatBadge">${formatType.toUpperCase()}</span>
-                </div>
-            </div>
-            <!-- Inline spinner (no CSS dependency) -->
-            <div style="width:48px;height:48px;border:4px solid var(--border); border-top-color:#ff950a; border-radius:50%; animation:_fm_spin 0.8s linear infinite; margin:0 auto 16px;"></div>
-            <style>@keyframes _fm_spin{to{transform:rotate(360deg)}}</style>
-            <div id="_fm_progressMessage" style="font-size:14px;color:var(--text-primary);">Starting conversion...</div>
-        </div>
-    `;
-    
-    document.body.appendChild(overlay);
-    _downloadProgressModalRef = overlay;
-}
-
-/** Update the download progress overlay with job data */  
-function updateDownloadProgressUI(job) {
-    const pctEl = document.getElementById('_fm_progressPct');
-    const barInner = document.getElementById('_fm_progressBarInner');  
-    const msgEl = document.getElementById('_fm_progressMessage');
-    const barOuter = document.getElementById('_fm_progressBarOuter');
-
-    // The file-settings flow uses the inline active-downloads panel rather
-    // than the optional blocking overlay. Progress polling must still reach
-    // the ready/failed handling when that overlay is absent.
-    if (!pctEl || !barInner || !msgEl || !barOuter) return;
-    
-    if (job.status === 'converting' && job.progress_pct > 0) {
-        // Show progress bar for active conversions
-        barOuter.style.display = 'block';
-        pctEl.textContent = `${job.progress_pct}%`;
-        barInner.style.width = `${job.progress_pct}%`;
-        
-        if (msgEl) msgEl.textContent = job.message || 'Converting...';
-    } else {
-        // Don't show progress bar for initial pending state  
-        barOuter.style.display = 'none';
-        if (msgEl) msgEl.textContent = job.message;
-    }
-}
-
-/** Hide the download progress overlay and remove it from DOM */
-function hideDownloadProgressOverlay() {
-    if (_downloadProgressModalRef) {
-        _downloadProgressModalRef.style.display = 'none';
-        _downloadProgressModalRef.classList.remove('active');
-        const el = _downloadProgressModalRef;
-        setTimeout(() => { try { el.remove(); } catch(e) {} }, 300);
-        _downloadProgressModalRef = null;
-    }
-}
-
 /** Poll download-progress endpoint every second during conversion */
 function pollDownloadProgress(jobId, ebookPath) {
     const poll = async () => {
+        // Skip this tick if a previous poll is still in flight.
+        if (pollDownloadProgress._inFlight === `${jobId}-busy`) return;
         try {
+            pollDownloadProgress._inFlight = `${jobId}-busy`;
             const res = await fetch(`${API_BASE}/stream/download-progress/${jobId}`);  
             
-            if (!res.ok) throw new Error('Failed to get progress');  
+            if (!res.ok) throw new Error('Failed to get progress');
             
             const job = await res.json();
             updateDownloadProgressUI(job);
             
             // Completed or failed — stop polling, handle result
             if (job.status === 'ready') {
-                clearInterval(downloadPollInterval);  
+                clearInterval(downloadPollInterval);
                 downloadPollInterval = null;
-                hideDownloadProgressOverlay();
-                
+
                 showToast(`Download ready! Starting download as .${job.format_type}`);
                 setTimeout(() => { try { downloadByJobId(job.job_id); } catch(e) {
                     console.error('[DOWNLOAD] Download failed:', e);
@@ -1420,9 +1318,7 @@ function pollDownloadProgress(jobId, ebookPath) {
             } else if (job.status === 'failed') {
                 clearInterval(downloadPollInterval);
                 downloadPollInterval = null;
-                _downloadProgressModalRef = null; // also clean up reference
-                hideDownloadProgressOverlay();
-                
+
                 const errorMsg = job.error_message || 'Conversion failed';
                 showToast(`Conversion failed: ${errorMsg}`, true);
                 console.log('[DOWNLOAD] Job failed:', job);
@@ -1432,64 +1328,13 @@ function pollDownloadProgress(jobId, ebookPath) {
             if (!downloadPollInterval) return;
             // Don't show toast — polling errors are expected between updates
             console.error('[PROGRESS POLL] Error:', error);
+        } finally {
+            pollDownloadProgress._inFlight = null;
         }
     };
-    
+
     poll();  // First poll immediately
     downloadPollInterval = setInterval(poll, 1000);  // Poll every second during conversion
-}
-
-/**
- * Silent polling for downloads when settings panel is closed.
- * Does NOT show/hide any overlay — just polls and notifies on completion via toast.
- */
-let silentDownloadJobId = null;
-function pollDownloadProgressSilent(jobId, ebookPath) {
-    if (silentDownloadJobId === jobId) return;  // Already polling this job
-    silentDownloadJobId = jobId;
-    
-    const poll = async () => {
-        try {
-            const res = await fetch(`${API_BASE}/stream/download-progress/${jobId}`);
-            if (!res.ok) throw new Error('Failed to get progress');
-            
-            const job = await res.json();
-            
-            // Check if settings panel is now open — switch to inline updates
-            const panelOpen = document.getElementById('activeDownloadsSection')?.style.display !== 'none';
-            if (panelOpen) {
-                clearInterval(downloadPollInterval);
-                downloadPollInterval = null;
-                silentDownloadJobId = null;
-                // loadAndRenderDownloads will pick up this job from active-downloads endpoint
-                return;
-            }
-            
-            // Completed or failed — stop polling, handle result
-            if (job.status === 'ready') {
-                clearInterval(downloadPollInterval);
-                downloadPollInterval = null;
-                silentDownloadJobId = null;
-                showToast(`Download ready! Starting download as .${job.format_type}`);
-                setTimeout(() => { try { downloadByJobId(job.job_id); } catch(e) {
-                    console.error('[DOWNLOAD] Download failed:', e);
-                    window.open(`${API_BASE}/stream/download/${job.job_id}`, '_blank');
-                }}, 500);
-            } else if (job.status === 'failed') {
-                clearInterval(downloadPollInterval);
-                downloadPollInterval = null;
-                silentDownloadJobId = null;
-                const errorMsg = job.error_message || 'Conversion failed';
-                showToast(`Conversion failed: ${errorMsg}`, true);
-            }
-        } catch (error) {
-            if (!downloadPollInterval && silentDownloadJobId !== jobId) return;
-            console.error('[PROGRESS POLL SILENT] Error:', error);
-        }
-    };
-    
-    poll();
-    downloadPollInterval = setInterval(poll, 1000);
 }
 
 /** Download the completed file by job ID */
@@ -1511,7 +1356,6 @@ window.closeCreateTextFileModal = closeCreateTextFileModal;
 window.showGenerateCacheModal = showGenerateCacheModal;
 window.updateGenCacheVoices = updateGenCacheVoices;
 window.closeGenerateCacheModal = closeGenerateCacheModal;
-window.handleCacheGenerate = handleCacheGenerate;
 window.handleCacheRegenerate = handleCacheRegenerate;
 window.handleCacheDelete = handleCacheDelete;
 window.handleCachePause = handleCachePause;
@@ -1522,6 +1366,13 @@ window.startFormatConversion = startFormatConversion;
 window.cancelDownload = cancelDownload;
 window.loadAndRenderDownloads = loadAndRenderDownloads;
 window.downloadByJobId = downloadByJobId;
+
+document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const actionEl = event.target.closest('[data-action]');
+    if (!actionEl || actionEl.dataset.action !== 'cache-generate') return;
+    handleCacheGenerate();
+});
 
 // Bind form submit
 document.addEventListener('DOMContentLoaded', () => {

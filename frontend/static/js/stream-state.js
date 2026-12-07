@@ -55,7 +55,7 @@ const state = {
         timeoutId: null,
         lastActivityTime: Date.now(),
         showTimer: false,
-        timeRemaining: 0,
+        displayIntervalId: null,
         updateIntervalId: null,
         listenersSetup: false,
         resetFunction: null
@@ -130,7 +130,10 @@ const showToast = (msg) => {
     }
     toast.textContent = msg;
     toast.style.opacity = '1';
-    setTimeout(() => toast.style.opacity = '0', 2000);
+    // Replace any pending hide so rapid toasts don't stack timers and
+    // prematurely fade a newer message.
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => toast.style.opacity = '0', 2000);
 };
 
 // ========== MODAL MANAGEMENT ==========

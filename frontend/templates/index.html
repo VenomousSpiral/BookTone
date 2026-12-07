@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Audiobook Server</title>
+    <!-- No cache-busting query here: it would desync index.html from stream.html,
+         which still caches these files with ?v=20260613. -->
     <link rel="stylesheet" href="/static/css/styles.css">
 </head>
 <body>
@@ -54,31 +56,6 @@
             <div class="models-list" id="modelsList">
                 <div class="loading">Loading models...</div>
             </div>
-        </div>
-    </div>
-
-    <!-- Modal for Generate Audiobook -->
-    <div id="generateModal" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="generateTitle">
-        <div class="modal-content">
-            <h2 id="generateTitle">Generate Audiobook</h2>
-            <p style="color: var(--text-secondary); margin-bottom: 15px;" id="generateFilePathDisplay"></p>
-            <form id="generateForm">
-                <input type="hidden" id="generateFilePath">
-                
-                <label for="modelSelect">Model:</label>
-                <select id="modelSelect" required></select>
-                
-                <label for="voiceSelect">Voice:</label>
-                <select id="voiceSelect" required></select>
-                
-                <label for="instructions">Instructions (optional):</label>
-                <textarea id="instructions" rows="3" placeholder="e.g., Speak in a cheerful and positive tone."></textarea>
-                
-                <div class="modal-buttons">
-                    <button type="submit" class="btn btn-primary">Generate & Open Stream</button>
-                    <button type="button" data-action="close-generate" class="btn">Cancel</button>
-                </div>
-            </form>
         </div>
     </div>
 

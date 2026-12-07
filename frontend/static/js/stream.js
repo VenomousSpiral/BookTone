@@ -604,6 +604,17 @@ function updateSleepTimerDisplay() {
         }
     }
 
+    // Keep the countdown alive even when activity resets are throttled out,
+    // otherwise the displayed time freezes for up to RESET_THROTTLE per reset.
+    const needsTick = !!(timerDisplay && state.sleepTimer.showTimer &&
+        state.sleepTimer.enabled && state.sleepTimer.minutes > 0);
+    if (needsTick && !state.sleepTimer.displayIntervalId) {
+        state.sleepTimer.displayIntervalId = setInterval(updateSleepTimerDisplay, 1000);
+    } else if (!needsTick && state.sleepTimer.displayIntervalId) {
+        clearInterval(state.sleepTimer.displayIntervalId);
+        state.sleepTimer.displayIntervalId = null;
+    }
+
     if (timerDisplay) {
         if (state.sleepTimer.showTimer && state.sleepTimer.enabled && state.sleepTimer.minutes > 0) {
             const elapsedMs = Date.now() - state.sleepTimer.lastActivityTime;
@@ -654,17 +665,20 @@ function handleTouchMove(e) {
     }
 }
 
-function handleTouchEnd(e) {
+async function handleTouchEnd(e) {
     const deltaX = e.changedTouches[0].clientX - state.touch.startX;
     const deltaY = Math.abs(e.changedTouches[0].clientY - state.touch.startY);
     const deltaTime = Date.now() - state.touch.startTime;
 
     if (deltaX < -30 && deltaY < 50 && deltaTime < 500) {
+        e.preventDefault();
         const chunkIndex = parseInt(e.currentTarget.dataset.chunkIndex);
         const wasBookmarked = isBookmarked(chunkIndex);
         navigator.vibrate?.(50);
-        toggleBookmark(chunkIndex);
-        e.preventDefault();
+        // Await the server round-trip so a failed toggle doesn't report success.
+        try {
+            await toggleBookmark(chunkIndex);
+        } catch (err) { return; }
         showToast(wasBookmarked ? 'Bookmark removed' : 'Bookmark added');
     }
 }
