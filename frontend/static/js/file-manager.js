@@ -1302,7 +1302,7 @@ function pollDownloadProgress(jobId, ebookPath) {
             if (!res.ok) throw new Error('Failed to get progress');
             
             const job = await res.json();
-            updateDownloadProgressUI(job);
+
             
             // Completed or failed — stop polling, handle result
             if (job.status === 'ready') {

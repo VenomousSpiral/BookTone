@@ -175,6 +175,18 @@ nav {
     background-color: var(--accent-hover);
 }
 
+/* Still used by Delete File / Delete Cache / Cancel Download and similar
+   destructive actions in file-manager.js and stream.html. */
+.btn-danger {
+    background-color: var(--error);
+    border-color: var(--error);
+    color: white;
+}
+
+.btn-danger:hover {
+    background-color: #d32f2f;
+}
+
 .btn-close {
     background: none;
     border: none;
