@@ -29,7 +29,7 @@ _stream_logger = logging.getLogger(__name__)
 
 
 @router.post("/audio")
-async def generate_audio(request: StreamAudioRequest):
+def generate_audio(request: StreamAudioRequest):
     """Generate audio for a text segment on-demand."""
     request.ebook_path = validate_ebook_path(request.ebook_path)
     request_start = time.time()
@@ -100,7 +100,7 @@ async def generate_audio(request: StreamAudioRequest):
 
 
 @router.get("/settings")
-async def get_stream_settings():
+def get_stream_settings():
     """Get streaming settings (model/voice preferences, display settings)."""
     try:
         settings_data = stream_service.load_settings()
@@ -110,7 +110,7 @@ async def get_stream_settings():
 
 
 @router.post("/settings")
-async def update_stream_settings(request: UpdateStreamSettingsRequest):
+def update_stream_settings(request: UpdateStreamSettingsRequest):
     """Update streaming settings."""
     try:
         current_settings = stream_service.load_settings()

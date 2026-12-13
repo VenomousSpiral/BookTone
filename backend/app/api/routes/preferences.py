@@ -19,7 +19,7 @@ THEMES_DIR = settings.BASE_DIR / "frontend" / "static" / "themes"
 
 
 @router.get("/themes")
-async def list_themes():
+def list_themes():
     """List available theme files from the themes directory."""
     if not THEMES_DIR.exists():
         return JSONResponse(content=[])
@@ -33,7 +33,7 @@ async def list_themes():
 
 
 @router.get("/preferences/get")
-async def get_preferences_route():
+def get_preferences_route():
     """Get user preferences from SQLite key-value store."""
     try:
         prefs = get_preferences()
@@ -43,7 +43,7 @@ async def get_preferences_route():
 
 
 @router.post("/preferences/save")
-async def save_preferences_route(request: dict):
+def save_preferences_route(request: dict):
     """Save user preferences to SQLite key-value store."""
     try:
         save_preferences(request)

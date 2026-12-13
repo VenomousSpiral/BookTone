@@ -41,7 +41,7 @@ router = APIRouter()
 # ─── NEW: Job-Based Download Endpoints ──────────────────────────────────
 
 @router.post("/download-start")
-async def start_download(
+def start_download(
     ebook_path: str = Query(...),
     model: str = Query(...),
     voice: str = Query(...),
@@ -103,7 +103,7 @@ async def start_download(
 
 
 @router.get("/download-progress/{job_id}")
-async def get_download_progress(job_id: str):
+def get_download_progress(job_id: str):
     """Poll for real-time download conversion progress.
 
     Returns job state including status (pending | converting | ready | failed), 
@@ -136,7 +136,7 @@ async def get_download_progress(job_id: str):
 
 
 @router.get("/download/{job_id}")
-async def download_by_job(job_id: str):
+def download_by_job(job_id: str):
     """Download the completed combined file by job ID.
 
     Resolves to the actual output path stored in the job record when conversion finished.
@@ -259,7 +259,7 @@ def _combine_stream_cache(
 
 
 @router.post("/prepare-download")
-async def prepare_download(
+def prepare_download(
     ebook_path: str = Query(...),
     model: str = Query(...),
     voice: str = Query(...),
@@ -353,7 +353,7 @@ async def prepare_download(
 
 
 @router.get("/download-status")
-async def get_download_status_legacy(
+def get_download_status_legacy(
     ebook_path: str = Query(...),
     model: str = Query(...),
     voice: str = Query(...),
@@ -433,7 +433,7 @@ async def get_download_status_legacy(
 
 
 @router.get("/download")
-async def download_combined_legacy(
+def download_combined_legacy(
     ebook_path: str = Query(...),
     model: str = Query(...),
     voice: str = Query(...),
@@ -482,7 +482,7 @@ async def download_combined_legacy(
 # ─── ACTIVE DOWNLOADS LISTING (inline progress support) ─────────────────
 
 @router.get("/active-downloads")
-async def list_active_downloads():
+def list_active_downloads():
     """Return all download jobs that are in 'pending' or 'converting' state.
 
     Reads from both the in-memory cache and on-disk job files so that active
@@ -529,7 +529,7 @@ async def list_active_downloads():
 
 
 @router.post("/download-cancel/{job_id}")
-async def cancel_download(job_id: str):
+def cancel_download(job_id: str):
     """Cancel a download job by marking it as failed.
 
     Sets status='failed', message='Cancelled by user'. The background ffmpeg
@@ -561,7 +561,7 @@ async def cancel_download(job_id: str):
 
 
 @router.get("/download-source")  
-async def download_source(ebook_path: str = Query(...)):
+def download_source(ebook_path: str = Query(...)):
     """Download the source ebook file (unchanged from original)."""
     ebook_path = validate_ebook_path(ebook_path)
     

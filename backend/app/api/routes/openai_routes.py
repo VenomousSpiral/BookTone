@@ -62,12 +62,12 @@ def save_models(models: Dict[str, OpenAIModel]):
         raise HTTPException(status_code=500, detail=f"Error saving models: {str(e)}")
 
 @router.get("/models", response_model=Dict[str, OpenAIModel])
-async def get_models():
+def get_models():
     """Get all configured OpenAI models (API keys are masked)"""
     return _mask_keys(load_models())
 
 @router.post("/models")
-async def add_model(request: AddModelRequest):
+def add_model(request: AddModelRequest):
     """Add or update an OpenAI model configuration"""
     try:
         models = load_models()
@@ -99,7 +99,7 @@ async def add_model(request: AddModelRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.delete("/models/{model_name}")
-async def delete_model(model_name: str):
+def delete_model(model_name: str):
     """Delete a model configuration"""
     try:
         models = load_models()

@@ -26,7 +26,7 @@ class CreateFileRequest(BaseModel):
     content: Optional[str] = ""
 
 @router.get("/list")
-async def list_files(
+def list_files(
     path: str = Query("", description="Subdirectory path"),
     limit: int = Query(100, ge=1, le=500, description="Max items to return"),
     offset: int = Query(0, ge=0, description="Number of items to skip"),
@@ -42,7 +42,7 @@ async def list_files(
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/upload")
-async def upload_file(
+def upload_file(
     file: UploadFile = File(...),
     path: str = Query("", description="Target subdirectory")
 ):
@@ -68,7 +68,7 @@ async def upload_file(
 # ========== DUPLICATE DETECTION & MERGE ENDPOINTS ==========
 
 @router.get("/upload-check")
-async def check_upload_duplicates(
+def check_upload_duplicates(
     filename: str = Query(..., description="Filename to check for duplicates"),
     path: str = Query("", description="Target subdirectory"),
 ):
@@ -101,7 +101,7 @@ async def check_upload_duplicates(
 
 
 @router.post("/upload-with-replace-cache")
-async def upload_file_replace_cache(
+def upload_file_replace_cache(
     file: UploadFile = File(...),
     path: str = Query("", description="Target subdirectory"),
     replace_paths: List[str] = Query(default=[""], description="Paths of files to replace caches for"),
@@ -175,7 +175,7 @@ async def upload_file_replace_cache(
 
 
 @router.post("/upload-with-copy-cache")
-async def upload_file_copy_cache(
+def upload_file_copy_cache(
     file: UploadFile = File(...),
     path: str = Query("", description="Target subdirectory"),
     copy_paths: List[str] = Query(default=[""], description="Paths of files to copy caches from"),
@@ -249,7 +249,7 @@ preserved intact.
 
 
 @router.post("/upload-ignore-cache")
-async def upload_file_ignore_cache(
+def upload_file_ignore_cache(
     file: UploadFile = File(...),
     path: str = Query("", description="Target subdirectory"),
     ignored_paths: List[str] = Query(default=[""], description="Paths that were ignored"),
@@ -276,7 +276,7 @@ async def upload_file_ignore_cache(
 
 
 @router.delete("/cleanup-temp")
-async def cleanup_temp_files():
+def cleanup_temp_files():
     """Clean up temporary upload files older than 1 hour."""
     try:
         removed = file_manager.cleanup_temp_files(max_age_seconds=3600)
@@ -288,7 +288,7 @@ async def cleanup_temp_files():
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.delete("/delete")
-async def delete_file(file_path: str):
+def delete_file(file_path: str):
     """Delete an ebook file (with cache cleanup)"""
     try:
         # Clear parse cache before deleting the file
@@ -308,7 +308,7 @@ async def delete_file(file_path: str):
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/move")
-async def move_file(request: MoveFileRequest):
+def move_file(request: MoveFileRequest):
     """Move a file or directory to a different location.
 
     When moving a single ebook file, migrates bookmarks + progress (reading position).
@@ -342,7 +342,7 @@ async def move_file(request: MoveFileRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/create-directory")
-async def create_directory(request: CreateDirectoryRequest):
+def create_directory(request: CreateDirectoryRequest):
     """Create a new directory"""
     try:
         dir_path = file_manager.create_directory(request.path)
@@ -351,7 +351,7 @@ async def create_directory(request: CreateDirectoryRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/create-file")
-async def create_file(request: CreateFileRequest):
+def create_file(request: CreateFileRequest):
     """Create a new file with optional content"""
     try:
         full_path = file_manager._safe_path(request.path)
@@ -363,7 +363,7 @@ async def create_file(request: CreateFileRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/download")
-async def download_file(file_path: str):
+def download_file(file_path: str):
     """Download a file"""
     try:
         full_path = file_manager._safe_path(file_path)

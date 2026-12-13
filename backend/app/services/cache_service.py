@@ -8,6 +8,7 @@ Extracted from stream_service.py to reduce its size.
 from pathlib import Path
 from typing import Dict, Optional
 import logging
+import os
 import shutil
 
 from app.core.config import settings
@@ -91,10 +92,22 @@ class CacheService:
                         "size_mb": 0,
                     }
 
-                    # Broader pattern catches both legacy position-based and new hash-named files
-                    for audio_file in voice_dir.glob(f"*.{self.audio_format}"):
-                        cache_info["files"] += 1
-                        cache_info["size_bytes"] += audio_file.stat().st_size
+                    # Broader pattern catches both legacy position-based and new hash-named files.
+                    # scandir reuses the stat() readdir already provides, so scanning a
+                    # multi-thousand-file cache (polled ~1.5x/s by the UI) avoids one extra syscall per file.
+                    suffix = f".{self.audio_format}"
+                    try:
+                        with os.scandir(voice_dir) as entries:
+                            for entry in entries:
+                                if not entry.name.endswith(suffix):
+                                    continue
+                                cache_info["files"] += 1
+                                try:
+                                    cache_info["size_bytes"] += entry.stat(follow_symlinks=False).st_size
+                                except OSError:
+                                    pass
+                    except OSError as e:
+                        logger.debug("[CACHE] Could not scan %s: %s", voice_dir, e)
 
                     cache_info["size_mb"] = round(
                         cache_info["size_bytes"] / (1024 * 1024), 2

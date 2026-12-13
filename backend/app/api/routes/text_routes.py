@@ -22,7 +22,7 @@ router = APIRouter()
 
 
 @router.get("/parse")
-async def parse_ebook(
+def parse_ebook(
     ebook_path: str = Query(...),
     chunk_size: int = Query(4096),
     with_images: bool = Query(False),
@@ -83,7 +83,7 @@ async def parse_ebook(
 
 
 @router.get("/text")
-async def get_text_segment(
+def get_text_segment(
     ebook_path: str = Query(...),
     start_char: Optional[int] = None,
     end_char: Optional[int] = None,
@@ -128,7 +128,7 @@ async def get_text_segment(
 
 
 @router.post("/text-batch")
-async def get_text_batch(request: TextBatchRequest):
+def get_text_batch(request: TextBatchRequest):
     """Get text for multiple chunks in one request."""
     request.ebook_path = validate_ebook_path(request.ebook_path)
     try:
@@ -164,7 +164,7 @@ async def get_text_batch(request: TextBatchRequest):
 
 
 @router.get("/image")
-async def get_image(ebook_path: str = Query(...), image_id: str = Query(...)):
+def get_image(ebook_path: str = Query(...), image_id: str = Query(...)):
     """Get image data by ID (returns base64 data URL)."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -181,7 +181,7 @@ async def get_image(ebook_path: str = Query(...), image_id: str = Query(...)):
 
 
 @router.get("/chapter")
-async def get_chapter_at_position(
+def get_chapter_at_position(
     ebook_path: str = Query(...), char_position: int = Query(...)
 ):
     """Get chapter information at a specific character position."""

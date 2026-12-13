@@ -10,6 +10,7 @@ from typing import Optional, Dict
 import json
 import hashlib
 import logging
+import threading
 
 from openai import OpenAI
 import httpx
@@ -35,6 +36,16 @@ class StreamService:
         )
         self.settings_service = SettingsService()
         self.progress_repository = ProgressRepository()
+        # Cached TTS clients, keyed by (base_url, api_key). Reusing one client per
+        # endpoint keeps HTTP keep-alive alive across chunks instead of paying a
+        # fresh TCP/TLS handshake for every request. Bounded so voice/model churn
+        # cannot leak connections.
+        self._client_cache: Dict[tuple, OpenAI] = {}
+        self._client_lock = threading.Lock()
+        # models.json parsed once per file revision (stat() is ~µs; re-reading and
+        # re-parsing the whole JSON on every audio request was pure waste).
+        self._models_cache: Optional[Dict] = None
+        self._models_stamp: tuple | None = None
 
     # ------------------------------------------------------------------ #
     #  Settings delegation                                               #
@@ -292,15 +303,37 @@ class StreamService:
     #  Model config                                                      #
     # ------------------------------------------------------------------ #
 
-    def _get_model_config(self, model_name: str) -> Optional[Dict]:
-        if not settings.MODELS_CONFIG_FILE.exists():
-            return None
+    def _load_models(self) -> Optional[Dict]:
+        """Return the parsed models.json, re-reading only when the file changed."""
+        path = settings.MODELS_CONFIG_FILE
         try:
-            with open(settings.MODELS_CONFIG_FILE, "r") as f:
-                return json.load(f).get(model_name)
+            stat = path.stat()
+        except OSError:
+            self._models_cache = None
+            self._models_stamp = None
+            return None
+        # (mtime_ns, size) is enough to detect edits made through the UI.
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if self._models_stamp == stamp and self._models_cache is not None:
+            return self._models_cache
+        try:
+            with open(path, "r") as f:
+                data = json.load(f) or {}
         except Exception as e:
             logger.error("[ERROR] Failed to load model config: %s", e)
             return None
+        if not isinstance(data, dict):
+            logger.error("[ERROR] models.json is not a JSON object")
+            return None
+        self._models_cache = data
+        self._models_stamp = stamp
+        return data
+
+    def _get_model_config(self, model_name: str) -> Optional[Dict]:
+        data = self._load_models()
+        if data is None:
+            return None
+        return data.get(model_name)
 
     def _get_openai_client(self, model_config: Optional[Dict]) -> OpenAI:
         base_url = None
@@ -314,8 +347,28 @@ class StreamService:
             api_key = settings.OPENAI_API_KEY
         if not api_key:
             api_key = "not-needed"
-        http_client = httpx.Client(timeout=120.0)
-        return OpenAI(api_key=api_key, base_url=base_url, http_client=http_client)
+
+        key = (str(base_url), str(api_key))
+        with self._client_lock:
+            client = self._client_cache.get(key)
+            if client is None:
+                # Pooled transport + generous limits: chunk generation now runs on a
+                # threadpool, so several requests can be in flight at once.
+                http_client = httpx.Client(
+                    timeout=120.0,
+                    limits=httpx.Limits(max_connections=32, max_keepalive_connections=8),
+                )
+                # Keep the cache small; evicting closes that endpoint's pool.
+                while len(self._client_cache) >= 16:
+                    oldest_key, stale = next(iter(self._client_cache.items()))
+                    del self._client_cache[oldest_key]
+                    try:
+                        stale.close()
+                    except Exception:
+                        pass
+                client = OpenAI(api_key=api_key, base_url=base_url, http_client=http_client)
+                self._client_cache[key] = client
+            return client
 
     # ------------------------------------------------------------------ #
     #  Internal helpers                                                  #

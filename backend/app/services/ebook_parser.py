@@ -10,6 +10,7 @@ from datetime import datetime
 from PyPDF2 import PdfReader
 import base64
 import logging
+import threading
 
 from app.core.config import settings
 
@@ -74,9 +75,21 @@ class EbookParser:
 
         return "Chapter"
     
+    # Parsed books (plus any embedded images) are large — a few MB of JSON each.
+    # Keeping every book ever opened resident in RAM grows without bound during a
+    # long session; cap it and let the disk cache serve evicted books.
+    _PARSE_CACHE_MAX_ENTRIES = 3
+    _HASH_CACHE_MAX_ENTRIES = 16
+
     def __init__(self):
         self._image_cache = {}  # Cache for extracted images {ebook_path: {image_id: base64_data}}
-        self._parse_cache = {}  # In-memory cache {cache_key: {mtime, data}}
+        self._parse_cache = {}  # In-memory cache {cache_key: {mtime, data}} (LRU-bounded)
+        # File hashes keyed by (path, mtime_ns, size) so hot paths don't re-read whole
+        # books on every request. Insertion-ordered for cheap LRU eviction.
+        self._hash_cache = {}
+        # Guards the caches above: handlers now run in worker threads, so two requests
+        # can evict/insert at the same time (previously the event loop serialised them).
+        self._cache_lock = threading.Lock()
     
     def parse_ebook(self, file_path: Path) -> list[dict[str, str]]:
         """
@@ -878,26 +891,29 @@ class EbookParser:
         cache_key = f"{file_path}:{file_hash}:{with_images}"
 
         # Check in-memory cache first
-        if cache_key in self._parse_cache:
-            cached = self._parse_cache[cache_key]
+        with self._cache_lock:
+            cached_entry = self._parse_cache.get(cache_key)
+        if cached_entry is not None:
+            cached = cached_entry
+            self._remember_parse(cache_key, cached)  # mark as recently used
             if cached['mtime'] == file_path.stat().st_mtime:
                 _logger.debug("[PARSE] IN-MEMORY CACHE HIT: file=%s with_images=%s", file_path, with_images)
                 return cached['data']
             else:
                 _logger.debug("[PARSE] IN-MEMORY CACHE STALE (mtime changed): file=%s with_images=%s", file_path, with_images)
 
-        # Check disk cache
-        cache_file = self._get_cache_file(file_path, with_images)
+        # Check disk cache (reuse the hash computed above).
+        cache_file = self._get_cache_file(file_path, with_images, file_hash=file_hash)
         if cache_file.exists():
             try:
                 with open(cache_file, 'r') as f:
                     cached_data = json.load(f)
                 if cached_data.get('_file_mtime') == file_path.stat().st_mtime:
                     _logger.debug("[PARSE] DISK CACHE HIT: file=%s with_images=%s cache=%s", file_path, with_images, cache_file)
-                    self._parse_cache[cache_key] = {
+                    self._remember_parse(cache_key, {
                         'mtime': file_path.stat().st_mtime,
                         'data': cached_data
-                    }
+                    })
                     return cached_data
                 else:
                     _logger.debug("[PARSE] DISK CACHE STALE (mtime changed): file=%s with_images=%s", file_path, with_images)
@@ -930,12 +946,22 @@ class EbookParser:
 
         _logger.debug("[PARSE] CACHE SAVED TO DISK: file=%s with_images=%s cache=%s", file_path, with_images, cache_file)
 
-        self._parse_cache[cache_key] = {
+        self._remember_parse(cache_key, {
             'mtime': file_path.stat().st_mtime,
             'data': data
-        }
+        })
 
         return data
+
+    def _remember_parse(self, cache_key: str, entry: dict) -> None:
+        """Store a parsed book in the LRU-bounded in-memory cache."""
+        with self._cache_lock:
+            self._parse_cache.pop(cache_key, None)
+            while len(self._parse_cache) >= self._PARSE_CACHE_MAX_ENTRIES:
+                oldest = next(iter(self._parse_cache))
+                _logger.debug("[PARSE] Evicting parsed book from memory: %s", oldest)
+                del self._parse_cache[oldest]
+            self._parse_cache[cache_key] = entry
 
     def _parse_for_streaming(self, file_path: Path) -> dict:
         """Parse ebook and build streaming data structure (cached version)."""
@@ -1148,24 +1174,57 @@ class EbookParser:
             "chunk_time_index": chunk_time_index
         }
 
-    def _get_cache_file(self, file_path: Path, with_images: bool) -> Path:
-        """Get the cache file path for a parsed ebook."""
-        file_hash = self._compute_file_hash(file_path)[:12]
+    def _get_cache_file(self, file_path: Path, with_images: bool,
+                         file_hash: str | None = None) -> Path:
+        """Get the cache file path for a parsed ebook.
+
+        ``file_hash`` may be passed by callers that already computed it, so a book is
+        not hashed twice per parse_and_cache() call.
+        """
+        if file_hash is None:
+            file_hash = self._compute_file_hash(file_path)
+        file_hash = file_hash[:12]
         safe_stem = "".join(c if c.isalnum() or c in '-_' else '_' for c in file_path.stem)[:50]
         suffix = "_with_images" if with_images else ""
         cache_dir = settings.STORAGE_DIR / "stream_cache"
         return cache_dir / f"{safe_stem}_{file_hash}{suffix}.json"
 
     def _compute_file_hash(self, file_path: Path) -> str:
-        """Compute MD5 hash of file."""
+        """MD5 of the whole file, memoized by (path, mtime_ns, size).
+
+        Callers previously paid a full read-and-hash pass on every text/audio request;
+        an unchanged book now costs one stat().
+        """
+        try:
+            st = file_path.stat()
+        except OSError:
+            return ""
+        key = (str(file_path), st.st_mtime_ns, st.st_size)
+        with self._cache_lock:
+            cached = self._hash_cache.get(key)
+            if cached is not None:
+                # Mark as recently used.
+                self._hash_cache[key] = self._hash_cache.pop(key)
+                return cached
+
         hash_md5 = hashlib.md5()
         with open(file_path, "rb") as f:
-            for chunk in iter(lambda: f.read(4096), b""):
+            for chunk in iter(lambda: f.read(1 << 20), b""):
                 hash_md5.update(chunk)
-        return hash_md5.hexdigest()
+        digest = hash_md5.hexdigest()
+
+        with self._cache_lock:
+            while len(self._hash_cache) >= self._HASH_CACHE_MAX_ENTRIES:
+                oldest = next(iter(self._hash_cache))
+                del self._hash_cache[oldest]
+            # Drop stale entries for this path so edits don't accumulate.
+            for k in [k for k in self._hash_cache if k[0] == key[0]]:
+                del self._hash_cache[k]
+            self._hash_cache[key] = digest
+        return digest
 
     def clear_cache(self, file_path: Path, with_images: bool = False):
-        """Clear cache for a specific ebook."""
+        """Clear cached parse result for an ebook."""
         cache_file = self._get_cache_file(file_path, with_images)
         if cache_file.exists():
             cache_file.unlink()
@@ -1173,5 +1232,15 @@ class EbookParser:
             file_hash = self._compute_file_hash(file_path)
         except Exception:
             file_hash = ""
-        cache_key = f"{file_path}:{file_hash}:{with_images}"
-        self._parse_cache.pop(cache_key, None)
+        # Drop every in-memory entry and hash memo for this path — the file may have
+        # just been replaced with different content.
+        prefix = str(file_path) + ":"
+        with self._cache_lock:
+            kept_parse = [
+                (k, v) for k, v in list(self._parse_cache.items()) if not k.startswith(prefix)
+            ]
+            kept_hash = [
+                (k, v) for k, v in list(self._hash_cache.items()) if k[0] != str(file_path)
+            ]
+            self._parse_cache = dict(kept_parse)
+            self._hash_cache = dict(kept_hash)

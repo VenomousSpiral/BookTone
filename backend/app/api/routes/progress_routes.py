@@ -22,7 +22,7 @@ router = APIRouter()
 
 
 @router.get("/progress")
-async def get_progress(ebook_path: str = Query(...)):
+def get_progress(ebook_path: str = Query(...)):
     """Get streaming progress for an ebook."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -35,7 +35,7 @@ async def get_progress(ebook_path: str = Query(...)):
 
 
 @router.post("/progress")
-async def update_progress(request: UpdateProgressRequest):
+def update_progress(request: UpdateProgressRequest):
     """Update streaming progress (save position)."""
     try:
         stream_service.update_progress(request.ebook_path, request.chunk_index)
@@ -45,7 +45,7 @@ async def update_progress(request: UpdateProgressRequest):
 
 
 @router.post("/bookmark")
-async def toggle_bookmark(request: ToggleBookmarkRequest):
+def toggle_bookmark(request: ToggleBookmarkRequest):
     """Toggle bookmark for a chunk."""
     request.ebook_path = validate_ebook_path(request.ebook_path)
     try:
@@ -65,7 +65,7 @@ async def toggle_bookmark(request: ToggleBookmarkRequest):
 
 
 @router.get("/bookmarks")
-async def get_bookmarks(ebook_path: str = Query(...)):
+def get_bookmarks(ebook_path: str = Query(...)):
     """Get all bookmarks for an ebook."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -79,7 +79,7 @@ async def get_bookmarks(ebook_path: str = Query(...)):
 
 
 @router.delete("/progress")
-async def clear_progress(ebook_path: str = Query(...)):
+def clear_progress(ebook_path: str = Query(...)):
     """Clear progress for an ebook."""
     ebook_path = validate_ebook_path(ebook_path)
     try:

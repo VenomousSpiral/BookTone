@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from bisect import bisect_right
 from pathlib import Path
 
 
@@ -58,16 +59,48 @@ def run(cmd: list, label: str | None = None) -> "subprocess.CompletedProcess[str
     return result
 
 
-def probe_duration(filepath):
-    """Get duration of an audio file via ffprobe (seconds)."""
+# How many ffprobe processes may run at once. Each probe is a short-lived
+# subprocess, so modest parallelism cuts chapter-metadata prep from minutes to
+# seconds on multi-thousand-chunk books without saturating the disk.
+_PROBE_WORKERS = 8
+
+
+def _ffprobe_duration(filepath) -> Optional[float]:
+    """Single ffprobe call; returns duration in seconds or None."""
     r = run([
         "ffprobe", "-v", "quiet",
         "-show_entries", "format=duration,duration",
-        "-of", "csv=p=0", filepath,
+        "-of", "csv=p=0", str(filepath),
     ])
     if r.returncode == 0 and r.stdout.strip():
-        return float(r.stdout.strip())
+        try:
+            return float(r.stdout.strip())
+        except ValueError:
+            return None
     return None
+
+
+def probe_duration(filepath):
+    """Get duration of an audio file via ffprobe (seconds)."""
+    return _ffprobe_duration(filepath)
+
+
+def probe_durations(paths) -> dict[str, float]:
+    """Probe many files concurrently, returning {str(path): seconds}.
+
+    Each unique path is probed exactly once. Failures are simply omitted from the
+    result (callers treat a missing duration as 0), matching probe_duration's old
+    behaviour of returning None on unparseable output.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    unique = list(dict.fromkeys(str(p) for p in paths))
+    if not unique:
+        return {}
+    workers = min(_PROBE_WORKERS, len(unique))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_ffprobe_duration, unique))
+    return {p: d for p, d in zip(unique, results) if d is not None}
 
 
 def probe_chapters(filepath):
@@ -208,6 +241,11 @@ def build_concat_list(audio_files: list[str], output_dir: str) -> Path:
     return concat_file
 
 
+def _probe_all(audio_files: list[str]) -> dict[str, float]:
+    """Durations keyed by resolved path string (unique files probed once)."""
+    return probe_durations([Path(af).resolve() for af in audio_files]) or {}
+
+
 def build_chunk_durations(
     audio_files: list[str], chunks_data=None,
 ) -> dict[int, float]:
@@ -223,17 +261,12 @@ def build_chunk_durations(
     durations: dict[int, float] = {}
 
     if not chunks_data:
-        # Fallback: simple position-based mapping
+        # Fallback: simple position-based mapping (one probe per unique file).
+        probed = _probe_all(audio_files)
         for i, fpath in enumerate(audio_files):
-            r = run(["ffprobe", "-v", "quiet",
-                     "-show_entries", "format=duration",
-                     "-of", "csv=p=0", str(fpath)])
-            dur_str = r.stdout.strip()
-            if dur_str:
-                try:
-                    durations[i] = float(dur_str)
-                except ValueError:
-                    pass
+            dur_val = probed.get(str(Path(fpath).resolve()))
+            if dur_val is not None:
+                durations[i] = dur_val
         return durations
 
     # Pre-compute: map each content hash to its earliest (first) chunk index.
@@ -249,25 +282,35 @@ def build_chunk_durations(
 
     seen_hashes: set[str] = set()
 
+    # Physical position == count of unique first-occurrence indices <= idx. Sorted +
+    # bisect replaces the old O(n^2) sum-over-all-hashes per chunk.
+    ordered_first_indices = sorted(hash_first_index.values())
+
+    logical_chunks = []  # (content hash, chunk index, physical position)
     for c in chunks_data:
         h = c.get("_content_hash")
         if not h:
             continue
         idx = int(c["index"])
+        phys_pos = bisect_right(ordered_first_indices, idx) - 1
+        logical_chunks.append((h, idx, phys_pos))
 
-        # Physical file position (0-indexed) = count of unique hashes whose first-occurrence <= this index.
-        phys_pos = sum(1 for fi in hash_first_index.values() if fi <= idx) - 1
+    # Probe only the physical files actually referenced, each exactly once and in
+    # parallel — previously this spawned one ffprobe per logical chunk (duplicates
+    # re-probed the same file), which cost minutes on large books.
+    needed = {
+        audio_files[phys_pos]
+        for _h, _idx, phys_pos in logical_chunks
+        if 0 <= phys_pos < len(audio_files)
+    }
+    probed = _probe_all(sorted(needed))
 
+    for h, idx, phys_pos in logical_chunks:
         dur_val = 0.0
         if 0 <= phys_pos < len(audio_files):
-            r = run(["ffprobe", "-v", "quiet",
-                     "-show_entries", "format=duration",
-                     "-of", "csv=p=0", str(audio_files[phys_pos])])
-            dur_str = r.stdout.strip()
-            try:
-                dur_val = float(dur_str)
-            except ValueError:
-                pass
+            probed_dur = probed.get(str(Path(audio_files[phys_pos]).resolve()))
+            if probed_dur is not None:
+                dur_val = probed_dur
 
         if h not in seen_hashes:
             # First occurrence: actual duration at its LOGICAL index.

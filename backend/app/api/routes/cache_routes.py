@@ -31,7 +31,7 @@ router = APIRouter()
 
 
 @router.get("/cache-info")
-async def get_cache_info(ebook_path: str = Query(...)):
+def get_cache_info(ebook_path: str = Query(...)):
     """Get detailed cache information for an ebook (cache-first approach)."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -68,7 +68,7 @@ async def generate_cache(
 
 
 @router.delete("/cache")
-async def delete_cache(
+def delete_cache(
     ebook_path: str = Query(...),
     model: str = Query(...),
     voice: str = Query(...),
@@ -83,7 +83,7 @@ async def delete_cache(
 
 
 @router.post("/cache-pause")
-async def cache_pause(
+def cache_pause(
     ebook_path: str = Query(...),
     model: str = Query(...),
     voice: str = Query(...),
@@ -116,7 +116,7 @@ async def cache_resume(
 
 
 @router.get("/cache-status")
-async def get_cache_status(ebook_path: str = Query(...)):
+def get_cache_status(ebook_path: str = Query(...)):
     """Get information about cached stream audio for an ebook."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -127,7 +127,7 @@ async def get_cache_status(ebook_path: str = Query(...)):
 
 
 @router.post("/clear-cache")
-async def clear_cache(ebook_path: str = Query(...)):
+def clear_cache(ebook_path: str = Query(...)):
     """Clear all cached stream audio for an ebook."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -141,7 +141,7 @@ async def clear_cache(ebook_path: str = Query(...)):
 
 
 @router.get("/parse-cache-status")
-async def get_parse_cache_status(ebook_path: str = Query(...)):
+def get_parse_cache_status(ebook_path: str = Query(...)):
     """Get information about parsed ebook cache (not stream audio cache)."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -180,7 +180,7 @@ async def get_parse_cache_status(ebook_path: str = Query(...)):
 
 
 @router.delete("/parse-cache")
-async def clear_parse_cache(ebook_path: str = Query(...)):
+def clear_parse_cache(ebook_path: str = Query(...)):
     """Clear parsed ebook cache (not stream audio cache)."""
     ebook_path = validate_ebook_path(ebook_path)
     try:
@@ -196,7 +196,7 @@ async def clear_parse_cache(ebook_path: str = Query(...)):
 
 
 @router.get("/parse-cache-list")
-async def list_parse_cache():
+def list_parse_cache():
     """List all parsed ebook cache files with sizes."""
     cache_dir = settings.STORAGE_DIR / "stream_cache"
     if not cache_dir.exists():
@@ -222,7 +222,7 @@ async def list_parse_cache():
 
 
 @router.delete("/parse-cache-all")
-async def clear_all_parse_cache():
+def clear_all_parse_cache():
     """Clear ALL parsed ebook cache files from disk and memory."""
     cache_dir = settings.STORAGE_DIR / "stream_cache"
     deleted_count = 0
