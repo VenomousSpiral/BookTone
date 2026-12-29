@@ -21,6 +21,19 @@ from app.core.config import settings
 # ------------------------------------------------------------------ #
 _logger = logging.getLogger("ebook_parser")
 
+# ebooklib 0.18 hard-codes one NCX namespace in EpubReader._parse_ncx
+# (NAMESPACES['DAISY'] = .../z3986/...), but real NCX files use either
+# z3986 or the spec's z3998. A mismatch makes tree_root.find('navMap')
+# return None and _parse_ncx crashes with
+# AttributeError: 'NoneType' object has no attribute 'getchildren'.
+# Both namespaces are tried (see _read_epub); the patch is guarded so
+# concurrent parses don't swap the value mid-read.
+_NCX_NAMESPACES = (
+    'http://www.daisy.org/z3986/2005/ncx/',
+    'http://www.daisy.org/z3998/2005/ncx/',
+)
+_ncx_namespace_lock = threading.Lock()
+
 class EbookParser:
     """Parse ebooks and extract text content"""
     
@@ -133,10 +146,44 @@ class EbookParser:
                 chunk['images'] = []
             return chunks, {}
     
+    @staticmethod
+    def _read_epub(file_path: Path):
+        """Read an EPUB, working around ebooklib's NCX namespace bug.
+
+        First try ignore_ncx=True: when the book has an EPUB3 nav.xhtml
+        the NCX is skipped entirely (TOC is rebuilt from nav.xhtml) and
+        the buggy _parse_ncx never runs. We never use book.toc anyway.
+
+        If that fails (EPUB2-only books have no nav.xhtml, so ignore_ncx
+        still falls through to _parse_ncx, or nav.xhtml lacks a toc
+        <nav>), retry with NCX parsing enabled, patching
+        NAMESPACES['DAISY'] to the other NCX namespace variant.
+        """
+        try:
+            return epub.read_epub(str(file_path), options={'ignore_ncx': True})
+        except Exception as first_error:
+            _logger.debug(
+                "[PARSE] read_epub(ignore_ncx=True) failed for %s (%s); "
+                "retrying with alternate NCX namespace", file_path, first_error)
+            with _ncx_namespace_lock:
+                original = epub.NAMESPACES['DAISY']
+                try:
+                    for ns in _NCX_NAMESPACES:
+                        if ns == original:
+                            continue
+                        epub.NAMESPACES['DAISY'] = ns
+                        try:
+                            return epub.read_epub(str(file_path))
+                        except Exception:
+                            continue
+                finally:
+                    epub.NAMESPACES['DAISY'] = original
+            raise first_error
+
     def _parse_epub(self, file_path: Path) -> list[dict[str, str]]:
         """Parse EPUB file"""
         try:
-            book = epub.read_epub(str(file_path))
+            book = self._read_epub(file_path)
             
             # Collect all document items with their content
             doc_items = []
@@ -494,7 +541,7 @@ class EbookParser:
     def _parse_epub_with_images(self, file_path: Path) -> tuple[list[dict[str, str]], dict[str, str]]:
         """Parse EPUB file and extract images"""
         try:
-            book = epub.read_epub(str(file_path))
+            book = self._read_epub(file_path)
             
             # First, extract all images from the EPUB
             images = {}
