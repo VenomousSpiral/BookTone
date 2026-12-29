@@ -162,6 +162,18 @@ async function retryStalledMediaPlayback(segment) {
     try { await audio.play(); } catch (e) {}
 }
 
+/**
+ * iOS/Safari refuse programmatic play() after backgrounding or a long silent stretch.
+ * Retrying on the watchdog timer can never succeed without a user gesture, so surface one
+ * prompt and stop hammering play(); any real 'play' event clears the flag.
+ */
+function handleAutoplayBlock(errorMsg = '') {
+    if (state.needsResumeGesture) return;  // Already prompted for this stall.
+    state.needsResumeGesture = true;
+    logError('Playback refused until a user gesture', errorMsg);
+    showToast('Tap play to resume audio');
+}
+
 function reportMediaPlaybackFailure(error, playbackId) {
     logError('Audio playback recovery failed', error);
     if (state.audioPlaybackId !== playbackId || !state.isPlaying) return;
@@ -242,13 +254,33 @@ function setupAudioPlayer() {
     audio.addEventListener('pause', () => {
         // Browser fired pause during playback — stop unless we're actively generating.
         if (state.currentAudioSegment?.mode === 'web-audio') return;
-        if (state.isPlaying && !state.isGeneratingAudio && !state.isTransitioning) {
-            state.isPlaying = false;
-            updatePlayButton();
+        if (!state.isPlaying || state.isGeneratingAudio || state.isTransitioning) return;
+
+        // A pause raised at the end of a clip is not a user or OS suspension: browsers set
+        // paused=true and fire `pause` *before* `ended`. Treating it as "stopped" stranded
+        // playback on a finished chunk — most visible with large chunks, where the next
+        // segment needs seconds to generate. Advance instead.
+        if (isMediaAtEnd(audio)) {
+            handleChunkTransition(true).catch(error => logError('End-of-clip transition failed', error));
+            return;
         }
+
+        state.isPlaying = false;
+        updatePlayButton();
+    });
+
+    // Detect chunk end explicitly. The old logic inferred it from timeupdate proximity,
+    // which silently fails when a browser reports Infinity/NaN duration for streamed Opus
+    // blobs, or skips the final window while the tab is throttled — playback then parked on
+    // a finished segment showing "paused" instead of moving to the next chunk.
+    audio.addEventListener('ended', () => {
+        if (state.currentAudioSegment?.mode === 'web-audio') return;
+        handleChunkTransition(true).catch(error => logError('Chunk-ended transition failed', error));
     });
 
     audio.addEventListener('play', () => {
+        // Playback actually started — a previously refused gesture is satisfied.
+        state.needsResumeGesture = false;
         if (!state.isPlaying) {
             state.isPlaying = true;
             updatePlayButton();
@@ -259,14 +291,16 @@ function setupAudioPlayer() {
         if (audio.error) return;  // Element has error — don't try to play.
         if (state.currentAudioSegment?.mode === 'web-audio') return;
 
-        if (state.isPlaying && audio.paused) {
-            const thisPlaybackId = state.audioPlaybackId;
+        // Once autoplay has been refused, wait for the listener's tap rather than retrying.
+        if (state.isPlaying && !state.needsResumeGesture && audio.paused) {
             try {
                 await audio.play();
             } catch (err) {
                 const errorMsg = err.message || err.toString() || JSON.stringify(err);
                 if (errorMsg.includes('abort') || errorMsg.includes('NotAllowed')) {
-                    // Watchdog will retry
+                    // Autoplay was refused — retrying on a timer never succeeds without a
+                    // gesture, so ask the listener for one instead of stalling silently.
+                    handleAutoplayBlock(errorMsg);
                 } else {
                     state.isPlaying = false;
                     updatePlayButton();
@@ -327,17 +361,42 @@ function startAudioWatchdog() {
             state.currentAudioSegment?.mode === 'web-audio') return;
 
         const audioMatchesCurrentChunk = state.currentAudioSegment?.chunkIndex === state.currentChunk;
-        if (audio?.src && audioMatchesCurrentChunk) {
-            if (audio.paused && audio.readyState >= 2) {
-                audio.play().catch(err => {
-                    // Keep trying silently — watchdog will retry next interval.
-                });
-            }
+        if (!audio?.src || !audioMatchesCurrentChunk) return;
+
+        // A finished clip must advance, not be restarted: play() on an ended element seeks
+        // back to 0 per spec, which replays the chunk you just heard (or leaves silence).
+        if (isMediaAtEnd(audio)) {
+            handleChunkTransition(true).catch(error => logError('Watchdog transition failed', error));
+            return;
+        }
+
+        // Autoplay needs a gesture; timer retries are pointless until one arrives.
+        if (state.needsResumeGesture) return;
+
+        if (audio.paused && audio.readyState >= 2) {
+            audio.play().catch(err => {
+                const errorMsg = err?.message || String(err);
+                if (errorMsg.includes('NotAllowed') || errorMsg.includes('abort')) {
+                    handleAutoplayBlock(errorMsg);
+                }
+                // Otherwise keep retrying silently on the next interval.
+            });
         }
     }, 500);
 }
 
-async function handleChunkTransition() {
+/** True when the media element has reached (or passed) the end of its current clip. */
+function isMediaAtEnd(audio) {
+    if (!audio) return false;
+    const duration = audio.duration;
+    // Duration can be NaN/Infinity for streamed Opus blobs — fall back to `ended`.
+    if (Number.isFinite(duration) && duration > 0) {
+        return audio.currentTime >= duration - 0.25;
+    }
+    return !!audio.ended;
+}
+
+async function handleChunkTransition(force = false) {
     const audio = DOM.audio;
     if (!state.isPlaying || !audio?.src || state.isTransitioning) return;
     if (state.currentAudioSegment?.mode === 'web-audio') return;
@@ -351,8 +410,10 @@ async function handleChunkTransition() {
     const currentTime = audio.currentTime;
     const duration = audio.duration;
 
-    // Only trigger when we're near the end of playback OR duration is 0 (short clip).
-    if (!(duration && currentTime >= duration - 0.5) && !(duration === 0)) return;
+    // Proximity heuristic for the normal path: near the end, or unknown/zero-length clip.
+    // `force` skips it entirely — callers that saw a real `ended`/end-of-clip pause know
+    // the segment is finished even when duration was reported as NaN/Infinity.
+    if (!force && !(duration && currentTime >= duration - 0.5) && !(duration === 0)) return;
 
     state.isTransitioning = true;
     const thisPlaybackId = state.audioPlaybackId; // Capture CAS token.
@@ -392,6 +453,7 @@ async function startPlaying() {
     if (state.isGeneratingAudio || state.isPlaying) return;
 
     state.isPlaying = true;
+    state.needsResumeGesture = false;  // Fresh gesture — autoplay retries are allowed again.
     state.hasShownErrorAlert = false;  // Reset alert flag on fresh play attempt.
     updatePlayButton();
 

@@ -29,6 +29,9 @@ const state = {
     pendingJump: null,
     audioPlaybackId: 0,
     hasShownErrorAlert: false,
+    // True once playback was refused for lack of a user gesture (iOS/Safari) — suppresses
+    // timer-based play() retries until the listener taps play or audio actually starts.
+    needsResumeGesture: false,
     isTransitioning: false,
     isJumping: false,
     isUserStopping: false,
