@@ -178,6 +178,100 @@ test('stream model loading refreshes voices from the per-model endpoint', async 
     assert.deepEqual(requests, ['/api/openai/models', '/api/openai/models/OmniVoice/voices']);
 });
 
+test('generate modal uses live voices for the initially selected model', async () => {
+    const { context, document } = createContext();
+    const modal = document.register('generateCacheModal');
+    context.API_BASE = '/api';
+    const requests = [];
+    context.fetch = async url => {
+        requests.push(String(url));
+        if (url === '/api/stream/settings') {
+            return { ok: true, json: async () => ({ preferred_model: 'OmniVoice', preferred_voice: 'configured-voice' }) };
+        }
+        if (url === '/api/openai/models') {
+            return {
+                ok: true,
+                json: async () => ({ OmniVoice: { name: 'OmniVoice', base_url: 'http://omnivoice.test/v1', voices: ['configured-voice'] } })
+            };
+        }
+        if (url === '/api/openai/models/OmniVoice/voices') {
+            return { ok: true, json: async () => ['Narrator-UK', 'Jessica'] };
+        }
+        throw new Error(`Unexpected request: ${url}`);
+    };
+
+    await loadScript(context, 'frontend/static/js/util.js');
+    await loadScript(context, 'frontend/static/js/file-manager.js');
+    vmCall(context, `
+        createOption = (value, text) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            return option;
+        };
+        showToast = () => {};
+    `);
+    await vmCall(context, "showGenerateCacheModal('/books/example.epub')");
+
+    assert.ok(requests.includes('/api/openai/models/OmniVoice/voices'), 'initial model voices fetched live');
+    assert.match(modal.innerHTML, /Narrator-UK/);
+    assert.match(modal.innerHTML, /Jessica/);
+    assert.doesNotMatch(modal.innerHTML, /configured-voice/);
+});
+
+test('generate modal falls back to configured voices when live discovery fails', async () => {
+    const { context, document } = createContext();
+    const modal = document.register('generateCacheModal');
+    context.API_BASE = '/api';
+    context.fetch = async url => {
+        if (url === '/api/stream/settings') {
+            return { ok: true, json: async () => ({ preferred_model: 'OmniVoice', preferred_voice: 'configured-voice' }) };
+        }
+        if (url === '/api/openai/models') {
+            return {
+                ok: true,
+                json: async () => ({ OmniVoice: { name: 'OmniVoice', base_url: 'http://omnivoice.test/v1', voices: ['configured-voice'] } })
+            };
+        }
+        return { ok: false, json: async () => [] };
+    };
+
+    await loadScript(context, 'frontend/static/js/util.js');
+    await loadScript(context, 'frontend/static/js/file-manager.js');
+    vmCall(context, 'showToast = () => {};');
+    await vmCall(context, "showGenerateCacheModal('/books/example.epub')");
+
+    assert.match(modal.innerHTML, /<option value="configured-voice" selected>configured-voice<\/option>/);
+});
+
+test('changing the generate model loads live voices with an encoded model name', async () => {
+    const { context, document } = createContext();
+    const modelSelect = document.register('genCacheModel', new FakeElement('select'));
+    const voiceSelect = document.register('genCacheVoice', new FakeElement('select'));
+    modelSelect.value = 'Omni Voice & Co';
+    context.API_BASE = '/api';
+    const requests = [];
+    context.fetch = async url => {
+        requests.push(String(url));
+        return { ok: true, json: async () => ['Live Voice'] };
+    };
+
+    await loadScript(context, 'frontend/static/js/util.js');
+    await loadScript(context, 'frontend/static/js/file-manager.js');
+    vmCall(context, `
+        createOption = (value, text) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            return option;
+        };
+    `);
+    await vmCall(context, 'updateGenCacheVoices()');
+
+    assert.deepEqual(requests, ['/api/openai/models/Omni%20Voice%20%26%20Co/voices']);
+    assert.deepEqual(voiceSelect.children.map(option => option.value), ['Live Voice']);
+});
+
 test('mobile media playback retries a failed segment from a fresh URL', async () => {
     const { context, document } = createContext();
     const audio = document.register('audioPlayer', new FakeElement('audio'));

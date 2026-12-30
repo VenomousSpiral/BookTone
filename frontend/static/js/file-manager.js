@@ -369,6 +369,26 @@ function loadAndRenderAudiobookStatus(ebookPath) {
 
 // ========== CACHE-FIRST GENERATION MODAL (consolidated from 2 duplicates) ==========
 
+// Configured models from the last generate-modal open, used as the
+// fallback voice list when live voice discovery fails.
+let generateCacheModels = {};
+
+/**
+ * Fetch live voices for a model via the same per-model endpoint the
+ * player settings use, falling back to the model's configured voices
+ * when discovery fails or returns nothing.
+ */
+async function fetchModelVoices(modelName, fallbackVoices = []) {
+    try {
+        const res = await fetch(`${API_BASE}/openai/models/${encodeURIComponent(modelName)}/voices`);
+        if (!res.ok) return fallbackVoices;
+        const voices = await res.json();
+        return Array.isArray(voices) && voices.length > 0 ? voices : fallbackVoices;
+    } catch {
+        return fallbackVoices;
+    }
+}
+
 // ========== GENERATE AUDIOBOOK (same as book settings) ==========
 // ========== GENERATE AUDIOBOOK POPUP MODAL ==========
 async function showGenerateCacheModal(ebookPath) {
@@ -415,13 +435,19 @@ async function showGenerateCacheModal(ebookPath) {
         modelOptionsHtml += `<option value="${esc(name)}" ${selected}>${esc(model.name)}</option>`;
     }
 
-    // Build voice options based on first/selected model
+    // Build voice options for the initially selected model from live
+    // discovery (as player settings do), not the predefined configured
+    // voices. Previously the live list was only fetched when the user
+    // changed the model dropdown, so opening the modal showed stale
+    // configured voices. Fall back to configured voices on failure.
+    generateCacheModels = allModels;
+    const initialModel = (preferredModel && allModels[preferredModel])
+        ? preferredModel
+        : Object.keys(allModels)[0] || null;
     let defaultVoices = [];
-    if (preferredModel && allModels[preferredModel]) {
-        defaultVoices = allModels[preferredModel].voices || [];
-    } else if (Object.keys(allModels).length > 0) {
-        const firstKey = Object.keys(allModels)[0];
-        defaultVoices = allModels[firstKey].voices || [];
+    if (initialModel) {
+        defaultVoices = await fetchModelVoices(initialModel, allModels[initialModel].voices || []);
+        allModels[initialModel].voices = defaultVoices;
     }
 
     let voiceOptionsHtml = '';
@@ -457,9 +483,10 @@ async function showGenerateCacheModal(ebookPath) {
     modal.style.zIndex = '10003';
 }
 
-function updateGenCacheVoices() {
+async function updateGenCacheVoices() {
     const modelSelect = document.getElementById('genCacheModel');
     const voiceSelect = document.getElementById('genCacheVoice');
+    if (!modelSelect || !voiceSelect) return;
     const selectedModel = modelSelect.value;
     voiceSelect.innerHTML = '';
 
@@ -468,14 +495,18 @@ function updateGenCacheVoices() {
         return;
     }
 
-    fetch(`${API_BASE}/openai/models/${selectedModel}/voices`)
-        .then(r => r.json())
-        .then(voices => {
-            voices.forEach(v => voiceSelect.appendChild(createOption(v, v)));
-        })
-        .catch(() => {
-            voiceSelect.innerHTML = '<option value="">Error loading voices</option>';
-        });
+    const voices = await fetchModelVoices(
+        selectedModel,
+        generateCacheModels[selectedModel]?.voices || []
+    );
+    if (generateCacheModels[selectedModel]) {
+        generateCacheModels[selectedModel].voices = voices;
+    }
+    if (voices.length > 0) {
+        voices.forEach(v => voiceSelect.appendChild(createOption(v, v)));
+    } else {
+        voiceSelect.innerHTML = '<option value="">Error loading voices</option>';
+    }
 }
 
 function closeGenerateCacheModal() {
