@@ -103,8 +103,8 @@ class ProfileManager:
                 """INSERT INTO profiles
                    (ebook_path, model_name, voice, title, status, ebook_hash,
                     total_chunks, completed_chunks, progress_pct, error, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'not_started', ?, 0, 0, 0.0, NULL, ?, ?)""",
-                (ebook_path, model_name, voice, title, self._compute_ebook_hash(ebook_path), now, now),
+                 VALUES (?, ?, ?, ?, 'not_started', ?, ?, 0, 0.0, NULL, ?, ?)""",
+                (ebook_path, model_name, voice, title, self._compute_ebook_hash(ebook_path), total_chunks, now, now),
             )
 
             chapter_rows = chapters or []

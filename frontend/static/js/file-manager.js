@@ -394,8 +394,11 @@ async function showGenerateCacheModal(ebookPath) {
     }
 
     // Create or reuse modal element, remembering which ebook it is for.
+    // Must set dataset after creation too: on first open the modal is
+    // newly created, so setting it only when it already exists left
+    // dataset.ebookPath undefined and the generate request omitted
+    // ebook_path (422). Second open reused the modal, so it worked.
     let modal = document.getElementById('generateCacheModal');
-    if (modal) modal.dataset.ebookPath = ebookPath;
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'generateCacheModal';
@@ -403,6 +406,7 @@ async function showGenerateCacheModal(ebookPath) {
         modal.style.display = 'none';
         document.body.appendChild(modal);
     }
+    modal.dataset.ebookPath = ebookPath;
 
     // Build model options, pre-selecting preferred if available
     let modelOptionsHtml = '';
@@ -488,7 +492,7 @@ async function handleCacheGenerate() {
     const model = document.getElementById('genCacheModel')?.value;
     const voice = document.getElementById('genCacheVoice')?.value;
 
-    if (!model || !voice) {
+    if (!ebookPath || !model || !voice) {
         showToast('Please select model and voice');
         return;
     }
@@ -500,10 +504,21 @@ async function handleCacheGenerate() {
             body: JSON.stringify({ ebook_path: ebookPath, model, voice })
         });
 
-        if (!res.ok) throw new Error('Failed to start generation');
+        if (!res.ok) {
+            let detail = 'Failed to start generation';
+            try {
+                const err = await res.json();
+                detail = err.detail || detail;
+                if (Array.isArray(detail)) detail = detail.map(d => d.msg).join(', ');
+            } catch { /* keep generic message */ }
+            throw new Error(detail);
+        }
 
         const data = await res.json();
-        showToast(`Generation started: ${data.model}/${data.voice}`);
+        // Fall back to the values just submitted: the backend may return
+        // a profile without model/voice, which previously rendered as
+        // "Generation started: undefined/undefined".
+        showToast(`Generation started: ${data.model || model}/${data.voice || voice}`);
         closeGenerateCacheModal();
     } catch (e) {
         showToast('Error starting generation: ' + e.message);

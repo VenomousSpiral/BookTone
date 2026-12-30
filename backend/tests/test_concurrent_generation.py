@@ -4,6 +4,7 @@ Verifies that multiple books can be generated concurrently with correct
 per-book progress tracking and non-blocking event loop behavior.
 """
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import os
 import tempfile
@@ -15,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.services.generation_queue import GenerationQueue
 from app.services.profile_manager import ProfileManager
+from app.services.stream_audiobook_service import StreamAudiobookService
 
 
 class TestConcurrentGenerationQueue:
@@ -308,3 +310,32 @@ class TestProgressIsolation:
         
         # Cross-check: Book B should NOT have Book A's data
         assert "bookA.epub" not in str(prof_b.get("ebook_path", ""))
+
+
+class TestStartGenerationForCache:
+    """Regression: a fresh Generate used to return {} (no profile was ever
+    created), so the UI showed 'Generation started: undefined/undefined'
+    even though generation started."""
+
+    def test_creates_profile_and_returns_model_voice(self, tmp_path):
+        svc = StreamAudiobookService.__new__(StreamAudiobookService)
+        svc.profile_manager = ProfileManager(profiles_file=tmp_path / "profiles.json")
+        svc.queue = GenerationQueue()
+        svc.stream_service = MagicMock()
+        svc.stream_service.parse_ebook_for_streaming.return_value = {
+            "chunks": [{"start_idx": 0, "end_idx": 10}] * 3,
+            "chapters": [{"name": "Intro", "start_idx": 0, "end_idx": 10}],
+        }
+        svc._io_executor = ThreadPoolExecutor(max_workers=1)
+        svc._start_next_in_queue = AsyncMock()
+        try:
+            result = asyncio.run(svc.start_generation_for_cache(
+                "book.epub", "Paradee", "af_heart", background_tasks=None))
+        finally:
+            svc._io_executor.shutdown(wait=False)
+
+        assert result["model"] == "Paradee"
+        assert result["voice"] == "af_heart"
+        assert result["status"] == "in_progress"
+        assert result["total_chunks"] == 3
+        assert svc.profile_manager.get_profile("book.epub", "Paradee", "af_heart") is not None

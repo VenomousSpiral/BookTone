@@ -278,7 +278,17 @@ class StreamAudiobookService:
 
         if self.queue.is_in_queue_or_current(ebook_path, model, voice):
             profile = self.profile_manager.get_profile(ebook_path, model, voice)
-            return dict(profile) if profile else {}
+            if profile:
+                return dict(profile)
+            # Never return {}: the UI reads data.model/data.voice and
+            # would show "undefined/undefined" even though generation
+            # is already running.
+            return {
+                "ebook_path": ebook_path,
+                "model": model,
+                "voice": voice,
+                "status": "in_progress",
+            }
 
         try:
             # Parse ebook in thread pool to avoid blocking event loop during file I/O
@@ -289,9 +299,19 @@ class StreamAudiobookService:
             total_chunks = len(ebook_data["chunks"])
             chapters = ebook_data.get("chapters", [])
 
-            self.profile_manager.update_profile_chapters(
-                ebook_path, model, voice, chapters, total_chunks
-            )
+            # update_profile_chapters/status are no-ops when no profile
+            # exists, and start_generation_for_cache never created one
+            # (unlike resume_generation) — so a fresh Generate returned
+            # {} and the UI showed "undefined/undefined". Create it.
+            if not self.profile_manager.get_profile(ebook_path, model, voice):
+                self.profile_manager.create_profile(
+                    ebook_path, model, voice,
+                    total_chunks=total_chunks, chapters=chapters,
+                )
+            else:
+                self.profile_manager.update_profile_chapters(
+                    ebook_path, model, voice, chapters, total_chunks
+                )
             self.profile_manager.update_profile_status(
                 ebook_path, model, voice, "in_progress"
             )
@@ -301,7 +321,15 @@ class StreamAudiobookService:
                 await self._start_next_in_queue(background_tasks)
 
             profile = self.profile_manager.get_profile(ebook_path, model, voice)
-            return dict(profile) if profile else {}
+            if profile:
+                return dict(profile)
+            return {
+                "ebook_path": ebook_path,
+                "model": model,
+                "voice": voice,
+                "status": "in_progress",
+                "total_chunks": total_chunks,
+            }
 
         except Exception as e:
             logger.error("[GENERATION] Failed to start: %s", e)
