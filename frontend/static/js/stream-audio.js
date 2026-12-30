@@ -240,7 +240,12 @@ function recoverMediaPlayback(segment, error) {
 function setupAudioPlayer() {
     const audio = DOM.audio;
 
-    audio.addEventListener('timeupdate', handleChunkTransition);
+    // Wrap, don't pass handleChunkTransition directly: event listeners receive the Event
+    // as the first argument, which would be truthy and bypass the proximity check in
+    // handleChunkTransition(force) — advancing on the first timeupdate (~1s in).
+    audio.addEventListener('timeupdate', () => {
+        handleChunkTransition(false).catch(error => logError('Chunk transition failed', error));
+    });
 
     audio.addEventListener('error', (event) => {
         if (state.isUserStopping || state.isGeneratingAudio || !state.isPlaying) return;
@@ -413,7 +418,10 @@ async function handleChunkTransition(force = false) {
     // Proximity heuristic for the normal path: near the end, or unknown/zero-length clip.
     // `force` skips it entirely — callers that saw a real `ended`/end-of-clip pause know
     // the segment is finished even when duration was reported as NaN/Infinity.
-    if (!force && !(duration && currentTime >= duration - 0.5) && !(duration === 0)) return;
+    // Only an explicit `true` forces a transition; any other value (including a stray
+    // truthy Event if this is ever registered as a bare listener again) keeps the
+    // proximity check.
+    if (force !== true && !(duration && currentTime >= duration - 0.5) && !(duration === 0)) return;
 
     state.isTransitioning = true;
     const thisPlaybackId = state.audioPlaybackId; // Capture CAS token.

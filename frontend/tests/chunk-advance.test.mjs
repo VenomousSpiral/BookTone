@@ -188,6 +188,29 @@ test('a refused autoplay asks for a gesture instead of retrying silently forever
     assert.equal(vmCall(context, 'state.needsResumeGesture'), false);
 });
 
+test('a mid-clip timeupdate does not advance (event object must not count as force)', async () => {
+    const { context, audio } = await setupPlayer({ duration: 60, currentTime: 1.0 });
+    vmCall(context, `state.currentChunk = 0; state.audioPlaybackId = 14; state.isPlaying = true;
+        state.currentAudioSegment = {chunkIndex: 0, mode: 'media-element', playbackId: 14};`);
+
+    // Regression: timeupdate was registered as a bare listener, so the Event passed as
+    // `force` was truthy and every timeupdate (~1s in) skipped the chunk.
+    audio.dispatchEvent({ type: 'timeupdate' });
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(vmCall(context, 'state.currentChunk'), 0);
+    assert.equal(context.__calls.advance, 0);
+    assert.equal(vmCall(context, 'state.isTransitioning'), false);
+
+    // Near the end, the same (unforced) path still advances.
+    audio.currentTime = 59.8;
+    audio.dispatchEvent({ type: 'timeupdate' });
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(vmCall(context, 'state.currentChunk'), 1);
+    assert.equal(context.__calls.advance, 1);
+});
+
 test('transition is not doubled when ended follows a proximity trigger', async () => {
     let releaseAdvance;
     const gate = new Promise(resolve => { releaseAdvance = resolve; });
